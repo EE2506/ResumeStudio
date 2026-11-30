@@ -1,0 +1,13 @@
+/docs/
+/storage/
+/vendor/
+/node_modules/
+/public/
+/bootstrap/cache/
+/resources/js/actions/
+/resources/js/routes/
+/resources/js/wayfinder/
+/Universal-Project-Starter/
+/graphify-out/
+/.env*
+/*.zip
