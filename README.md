@@ -6,12 +6,12 @@ Resume Studio is a Laravel and Vue workspace for résumés and CVs. The current 
 
 Use PHP 8.4 with `pdo_mysql` and the Laravel extensions, Composer, Node.js 22.18 or a supported newer LTS release, npm, and a disposable MySQL 8 database.
 
-1. Copy `.env.example` to `.env`. Set `APP_ENV=local`, configure your local database, and keep `MAIL_MAILER=log`.
+1. Copy `.env.example` to `.env`. Set `APP_ENV=local` and configure your local database. To complete signup in a browser, configure SMTP with a test mailbox you control.
 2. Run `composer install`, `php artisan key:generate`, and `php artisan migrate --seed`.
 3. Run `npm ci` and `npm run build`.
 4. Run `php artisan serve --host=127.0.0.1 --port=8000 --no-reload` and open [Resume Studio](http://127.0.0.1:8000).
 
-Open the latest verification link for your synthetic address in `storage/logs/laravel.log` using the browser where you registered.
+Enter the six-digit code from your verification email in the browser where you registered. Codes expire in five minutes. The verification flow only sends through SMTP, with the in-memory array mailer available for development checks.
 
 After verification, use **Create document** on the dashboard. Drafts appear in **Recent documents**. Normal members can save up to five.
 

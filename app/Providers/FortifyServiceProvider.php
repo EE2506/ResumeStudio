@@ -72,7 +72,7 @@ class FortifyServiceProvider extends ServiceProvider
 
         /* @chisel-email-verification */
         Fortify::verifyEmailView(fn (Request $request) => Inertia::render('auth/VerifyEmail', [
-            'status' => $request->session()->get('status'),
+            'status' => $request->session()->pull('verificationDelivery'),
         ]));
         /* @end-chisel-email-verification */
 

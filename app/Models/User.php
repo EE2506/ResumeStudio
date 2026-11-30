@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\EmailVerificationCodes;
 use Database\Factories\UserFactory;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -39,6 +40,26 @@ class User extends Authenticatable implements MustVerifyEmail, PasskeyUser
     use HasFactory, HasUuids, Notifiable, PasskeyAuthenticatable, TwoFactorAuthenticatable;
 
     protected $attributes = ['role' => 'member'];
+
+    public function sendEmailVerificationNotification(): void
+    {
+        $status = app(EmailVerificationCodes::class)->issue($this);
+        if (request()->hasSession()) {
+            request()->session()->put('verificationDelivery', $status);
+        }
+    }
+
+    public function markEmailAsVerified(): bool
+    {
+        $verifiedAt = now();
+        $updated = self::query()->whereKey($this->id)->where('email', $this->email)
+            ->whereNull('email_verified_at')->update(['email_verified_at' => $verifiedAt]);
+        if ($updated === 1) {
+            $this->setAttribute('email_verified_at', $verifiedAt);
+        }
+
+        return $updated === 1;
+    }
 
     /** @return HasMany<Document, $this> */
     public function documents(): HasMany

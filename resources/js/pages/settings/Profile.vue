@@ -12,7 +12,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { edit } from '@/routes/profile';
 /* @chisel-email-verification */
-import { send } from '@/routes/verification';
+import { notice } from '@/routes/verification';
 /* @end-chisel-email-verification */
 
 defineOptions({
@@ -81,20 +81,12 @@ const user = computed(() => page.props.auth.user);
                 <p class="-mt-4 text-sm text-muted-foreground">
                     Your email address is unverified.
                     <Link
-                        :href="send()"
-                        as="button"
+                        :href="notice()"
                         class="text-foreground underline decoration-neutral-300 underline-offset-4 transition-colors duration-300 ease-out hover:decoration-current! dark:decoration-neutral-500"
                     >
-                        Click here to re-send the verification email.
+                        Verify your email address.
                     </Link>
                 </p>
-
-                <div
-                    v-if="page.props.status === 'verification-link-sent'"
-                    class="mt-2 text-sm font-medium text-green-600"
-                >
-                    A new verification link has been sent to your email address.
-                </div>
             </div>
             <!-- @end-chisel-email-verification -->
 

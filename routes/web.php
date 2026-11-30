@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\DocumentController;
 use App\Http\Controllers\DocumentShareController;
+use App\Http\Controllers\EmailVerificationCodeController;
 use App\Models\Document;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -18,6 +19,11 @@ Route::get('/', function (Request $request) {
         'canRegister' => Features::enabled(Features::registration()),
     ]);
 })->name('home');
+
+if (Features::enabled(Features::emailVerification())) {
+    Route::post('email/verify-code', EmailVerificationCodeController::class)
+        ->middleware(['auth', 'throttle:12,1,verification-code'])->name('verification.code');
+}
 
 Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('dashboard', function (Request $request) {
