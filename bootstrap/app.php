@@ -24,7 +24,7 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        $exceptions->dontFlash(['basics', 'summary', 'experience', 'skills', 'custom_sections', 'verification_code']);
+        $exceptions->dontFlash(['basics', 'summary', 'experience', 'skills', 'custom_sections', 'session', 'verification_code']);
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );

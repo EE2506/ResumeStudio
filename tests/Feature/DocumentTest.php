@@ -23,7 +23,6 @@ class DocumentTest extends TestCase
         $this->actingAs($owner)->post(route('documents.store'), [
             'title' => $title,
             'user_id' => $other->id,
-            'type' => 'cv',
         ])->assertRedirect(route('dashboard'));
 
         $document = $owner->documents()->sole();
@@ -63,6 +62,75 @@ class DocumentTest extends TestCase
             ->assertRedirect(route('dashboard'))->assertSessionHasErrors('quota');
         $this->assertDatabaseCount('documents', Document::NORMAL_LIMIT);
         $this->assertDatabaseCount('audit_logs', Document::NORMAL_LIMIT);
+    }
+
+    public function test_a_cv_can_be_archived_trashed_and_restored_without_reviving_its_public_link(): void
+    {
+        $owner = User::factory()->create();
+        $this->actingAs($owner)->post(route('documents.store'), ['title' => 'Fictional academic CV', 'type' => 'cv'])
+            ->assertSessionHasNoErrors();
+        $this->postJson(route('documents.store'), ['title' => 'Invalid draft', 'type' => 'other'])
+            ->assertUnprocessable()->assertJsonValidationErrors('type');
+        $draft = $owner->documents()->sole();
+        $this->assertSame('cv', $draft->type);
+        $editor = route('documents.show', $draft);
+        $lifecycle = route('documents.lifecycle', $draft);
+        $payload = ['basics' => ['name' => 'Fictional applicant'], 'summary' => 'Academic experience'];
+        $this->patch(route('documents.update', $draft), $payload + ['revision' => 0])->assertStatus(303);
+        $this->patch(route('documents.update', $draft), $payload + ['revision' => 1])->assertStatus(303);
+        $this->get($editor)->assertInertia(fn (AssertableInertia $page) => $page->where('type', 'cv'));
+        $this->get(route('documents.pdf', [$draft, 'a4']))->assertOk()->assertHeader('Content-Type', 'application/pdf');
+        $this->post(route('documents.publish', $draft), ['revision' => 2, 'contact_fields' => [], 'allow_pdf' => true])->assertStatus(303);
+        $token = decrypt(DB::table('document_shares')->value('encrypted_token'), false);
+        $publicUrl = route('shares.show', $token);
+        $pdfUrl = route('shares.pdf', [$token, 'a4']);
+        $this->get($pdfUrl)->assertOk()->assertHeader('Content-Disposition', 'attachment; filename="cv.pdf"');
+
+        $this->patch($lifecycle, ['action' => 'archive', 'revision' => 2])->assertStatus(303);
+        $this->get($editor)->assertNotFound();
+        $this->get($publicUrl)->assertOk();
+        $this->get(route('dashboard', ['view' => 'archive']))->assertInertia(fn (AssertableInertia $page) => $page
+            ->where('savedDocumentCount', 1)->where('documents.data.0.type', 'cv'));
+        $this->patchJson($lifecycle, ['action' => 'trash', 'revision' => 2])->assertUnprocessable()->assertJsonValidationErrors('revision');
+        $this->patch($lifecycle, ['action' => 'trash', 'revision' => 3])->assertStatus(303);
+        $this->get($publicUrl)->assertNotFound();
+        $this->get($pdfUrl)->assertNotFound();
+        $this->get($editor)->assertNotFound();
+        $this->get(route('dashboard', ['view' => 'trash']))->assertInertia(fn (AssertableInertia $page) => $page
+            ->where('savedDocumentCount', 0)->where('documents.data.0.canRestore', true));
+
+        $this->actingAs(User::factory()->create())->patch($lifecycle, ['action' => 'restore', 'revision' => 4])->assertNotFound();
+        $this->get(route('dashboard', ['view' => 'trash']))->assertInertia(fn (AssertableInertia $page) => $page->has('documents.data', 0));
+        $this->actingAs($owner)->patch($lifecycle, ['action' => 'restore', 'revision' => 4])->assertStatus(303);
+        $this->assertNotNull($draft->fresh()->archived_at);
+        $this->patch($lifecycle, ['action' => 'restore', 'revision' => 5])->assertStatus(303);
+        $this->get($editor)->assertInertia(fn (AssertableInertia $page) => $page
+            ->where('type', 'cv')->where('summary', 'Academic experience')->where('share', null)->has('versions', 1));
+        $this->get($publicUrl)->assertNotFound();
+        $this->assertDatabaseHas('audit_logs', ['target_id' => $draft->id, 'event' => 'document.trashed']);
+    }
+
+    public function test_archive_counts_towards_quota_and_trash_restore_requires_an_open_slot_and_unexpired_window(): void
+    {
+        $owner = User::factory()->create();
+        $this->actingAs($owner);
+        for ($index = 1; $index <= Document::NORMAL_LIMIT; $index++) {
+            $owner->documents()->create(['title' => "Draft {$index}"]);
+        }
+        $draft = $owner->documents()->firstOrFail();
+        $lifecycle = route('documents.lifecycle', $draft);
+        $this->patch($lifecycle, ['action' => 'archive', 'revision' => 0])->assertStatus(303);
+        $this->postJson(route('documents.store'), ['title' => 'Extra CV', 'type' => 'cv'])->assertJsonValidationErrors('quota');
+        $this->patch($lifecycle, ['action' => 'trash', 'revision' => 1])->assertStatus(303);
+        $this->post(route('documents.store'), ['title' => 'Extra CV', 'type' => 'cv'])->assertSessionHasNoErrors();
+        $this->patchJson($lifecycle, ['action' => 'restore', 'revision' => 2])->assertUnprocessable()->assertJsonValidationErrors('quota');
+        $this->assertTrue($draft->fresh()->trashed());
+
+        $extra = $owner->documents()->where('type', 'cv')->sole();
+        $this->patch(route('documents.lifecycle', $extra), ['action' => 'trash', 'revision' => 0])->assertStatus(303);
+        $this->travel(Document::RECOVERY_DAYS)->days();
+        $this->patchJson($lifecycle, ['action' => 'restore', 'revision' => 2])->assertUnprocessable()->assertJsonValidationErrors('action');
+        $this->assertTrue($draft->fresh()->trashed());
     }
 
     public function test_draft_access_requires_a_verified_member_and_valid_title(): void

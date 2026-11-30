@@ -3,7 +3,9 @@
 use App\Http\Controllers\DocumentController;
 use App\Http\Controllers\DocumentShareController;
 use App\Http\Controllers\EmailVerificationCodeController;
+use App\Http\Controllers\GoogleAuthController;
 use App\Models\Document;
+use Illuminate\Auth\Middleware\RequirePassword;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Route;
@@ -25,15 +27,43 @@ if (Features::enabled(Features::emailVerification())) {
         ->middleware(['auth', 'throttle:12,1,verification-code'])->name('verification.code');
 }
 
+Route::prefix('auth/google')->name('google.')->middleware('throttle:20,1,google-oauth')->group(function () {
+    Route::middleware('guest')->group(function () {
+        Route::get('redirect', [GoogleAuthController::class, 'redirect'])->name('redirect');
+        Route::get('onboarding', [GoogleAuthController::class, 'onboarding'])
+            ->middleware('cache.headers:private;no_store')->name('onboarding');
+        Route::post('onboarding', [GoogleAuthController::class, 'register'])->name('register');
+    });
+    Route::get('callback', [GoogleAuthController::class, 'callback'])->name('callback');
+    Route::post('link', [GoogleAuthController::class, 'link'])
+        ->middleware(['auth', 'verified', RequirePassword::using(passwordTimeoutSeconds: 600)])
+        ->name('link');
+});
+
 Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('dashboard', function (Request $request) {
         $user = $request->user();
         $plan = $user->membershipPlan();
         $documentsEnabled = Gate::allows('create', Document::class);
+        $view = match ($request->query('view')) {
+            'archive' => 'archive',
+            'trash' => 'trash',
+            default => 'active',
+        };
+        $list = match ($view) {
+            'archive' => $user->documents()->whereNotNull('archived_at'),
+            'trash' => $user->documents()->onlyTrashed(),
+            default => $user->documents()->whereNull('archived_at'),
+        };
         $documents = $documentsEnabled
-            ? $user->documents()->latest()->orderByDesc('id')->paginate(20)->through(fn (Document $document): array => [
+            ? $list->latest('updated_at')->orderByDesc('id')->paginate(20)->appends($view === 'active' ? [] : ['view' => $view])->through(fn (Document $document): array => [
                 'id' => $document->id,
                 'title' => $document->title,
+                'type' => $document->type,
+                'cvVariant' => $document->resolvedCvVariant(),
+                'revision' => $document->revision,
+                'recoveryEndsAt' => $document->deleted_at?->addDays(Document::RECOVERY_DAYS)->toIso8601String(),
+                'canRestore' => $document->deleted_at === null || $document->deleted_at->addDays(Document::RECOVERY_DAYS)->gt(now()),
             ])
             : null;
 
@@ -43,7 +73,11 @@ Route::middleware(['auth', 'verified'])->group(function () {
             'memberName' => $user->name,
             'plan' => $plan,
             'documents' => $documents,
+            'documentView' => $view,
+            'savedDocumentCount' => $documentsEnabled && $plan === 'Normal' ? $user->documents()->count() : null,
             'documentLimit' => $plan === 'Normal' ? Document::NORMAL_LIMIT : null,
+            'documentStatus' => $request->session()->get('documentStatus'),
+            'recoveryDays' => Document::RECOVERY_DAYS,
         ]);
     })->middleware('cache.headers:private;no_store')->name('dashboard');
 
@@ -51,6 +85,9 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('documents/{document}', [DocumentController::class, 'show'])
         ->middleware('cache.headers:private;no_store')->name('documents.show');
     Route::patch('documents/{document}', [DocumentController::class, 'update'])->name('documents.update');
+    Route::post('documents/{document}/convert', [DocumentController::class, 'convert'])->name('documents.convert');
+    Route::patch('documents/{document}/lifecycle', [DocumentController::class, 'lifecycle'])
+        ->withTrashed()->name('documents.lifecycle');
     Route::post('documents/{document}/versions/{version}/restore', [DocumentController::class, 'restore'])
         ->whereNumber('version')->name('documents.restore');
     Route::get('documents/{document}/pdf/{paper}', [DocumentController::class, 'pdf'])

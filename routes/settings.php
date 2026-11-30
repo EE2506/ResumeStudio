@@ -2,9 +2,7 @@
 
 use App\Http\Controllers\Settings\ProfileController;
 use App\Http\Controllers\Settings\SecurityController;
-/* @chisel-password-confirmation */
 use Illuminate\Auth\Middleware\RequirePassword;
-/* @end-chisel-password-confirmation */
 use Illuminate\Support\Facades\Route;
 use Laravel\Fortify\Features;
 
@@ -22,7 +20,12 @@ Route::middleware(['auth', 'verified'])->group(function () {
         /* @chisel-password-confirmation */
         ->middleware(RequirePassword::class)
         /* @end-chisel-password-confirmation */
+        ->middleware('cache.headers:private;no_store')
         ->name('security.edit');
+
+    Route::delete('settings/security/sessions', [SecurityController::class, 'revokeSessions'])
+        ->middleware([RequirePassword::class, 'throttle:10,1'])
+        ->name('security.sessions.revoke');
 
     Route::put('settings/password', [SecurityController::class, 'update'])
         ->middleware('throttle:6,1')

@@ -2,26 +2,45 @@
 
 namespace App\Models;
 
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Encryption\Encrypter;
 
 /**
  * @property string $id
  * @property string $user_id
  * @property string $title
+ * @property string $type
+ * @property string|null $cv_variant
  * @property array<string, mixed>|null $content
  * @property int $revision
  * @property int $schema_version
+ * @property CarbonImmutable|null $archived_at
+ * @property CarbonImmutable|null $deleted_at
  */
-#[Fillable(['title'])]
+#[Fillable(['title', 'type', 'cv_variant'])]
 class Document extends Model
 {
-    use HasUuids;
+    use HasUuids, SoftDeletes;
 
     public const int NORMAL_LIMIT = 5;
+
+    public const int RECOVERY_DAYS = 30;
+
+    public const array TYPES = ['resume', 'cv'];
+
+    public const string DEFAULT_CV_VARIANT = 'professional';
+
+    public const array CV_VARIANTS = [self::DEFAULT_CV_VARIANT, 'academic'];
+
+    protected function casts(): array
+    {
+        return ['archived_at' => 'immutable_datetime', 'deleted_at' => 'immutable_datetime'];
+    }
 
     public const int EXPERIENCE_LIMIT = 20;
 
@@ -45,6 +64,19 @@ class Document extends Model
     public const array EMPTY_BASICS = ['name' => '', 'email' => '', 'phone' => '', 'location' => '', 'website' => ''];
 
     public const array SHARE_CONTACT_FIELDS = ['email', 'phone', 'location', 'website'];
+
+    public function resolvedCvVariant(): ?string
+    {
+        return $this->type === 'cv' ? ($this->cv_variant ?? self::DEFAULT_CV_VARIANT) : null;
+    }
+
+    /** @param array<string, mixed> $content */
+    public static function summaryIsHidden(string $type, array $content): bool
+    {
+        $profileHidden = (bool) ($content['cv']['profile']['hidden'] ?? false);
+
+        return $type === 'cv' ? $profileHidden : (bool) ($content['summary_hidden'] ?? $profileHidden);
+    }
 
     /** @return list<string> */
     public static function skillLines(?string $text): array

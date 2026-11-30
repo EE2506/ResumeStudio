@@ -15,9 +15,16 @@ class DocumentPolicy
             : Response::denyAsNotFound();
     }
 
-    public function view(User $user, Document $document): Response
+    public function manage(User $user, Document $document): Response
     {
         return $user->id === $document->user_id ? $this->create($user) : Response::denyAsNotFound();
+    }
+
+    public function view(User $user, Document $document): Response
+    {
+        return $document->archived_at === null && ! $document->trashed()
+            ? $this->manage($user, $document)
+            : Response::denyAsNotFound();
     }
 
     public function update(User $user, Document $document): Response

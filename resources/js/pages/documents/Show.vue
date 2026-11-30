@@ -10,6 +10,10 @@ import {
     useTemplateRef,
     watch,
 } from 'vue';
+import CvEntriesEditor from '@/components/CvEntriesEditor.vue';
+import CvFields from '@/components/CvFields.vue';
+import CvPreview from '@/components/CvPreview.vue';
+import DocumentDraftDialog from '@/components/DocumentDraftDialog.vue';
 import InputError from '@/components/InputError.vue';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -24,6 +28,12 @@ import {
     unpublish,
     update,
 } from '@/routes/documents';
+import { cvVariantLabels } from '@/types/cv';
+import type {
+    CvDraft,
+    CvFields as CvFieldDefinitions,
+    CvVariant,
+} from '@/types/cv';
 
 type Contact = {
     name: string;
@@ -49,12 +59,16 @@ type ShareContact = 'location' | 'email' | 'phone' | 'website';
 const props = defineProps<{
     id: string;
     title: string;
+    type: 'resume' | 'cv';
+    cvVariant: CvVariant | null;
+    hasSavedContent: boolean;
     revision: number;
     recoveryKey: string;
     template: string;
     templates: Record<string, string>;
     basics: Contact;
     summary: string;
+    summaryHidden: boolean;
     experience: WorkExperience[];
     experienceLimit: number;
     skills: string;
@@ -62,6 +76,9 @@ const props = defineProps<{
     skillTextLimit: number;
     customSections: CustomSection[];
     customSectionLimit: number;
+    cv: CvDraft | null;
+    cvFields: CvFieldDefinitions | null;
+    cvEntryLimit: number;
     versions: { revision: number; saved_at: string }[];
     share: {
         path: string;
@@ -70,6 +87,9 @@ const props = defineProps<{
         revision: number;
     } | null;
 }>();
+
+const documentKind = computed(() => (props.type === 'cv' ? 'CV' : 'résumé'));
+const documentCaption = computed(() => (props.type === 'cv' ? 'CV' : 'Résumé'));
 
 const fields = [
     {
@@ -120,6 +140,7 @@ function savedDraft() {
     return {
         basics: { ...props.basics },
         summary: props.summary,
+        summary_hidden: props.summaryHidden,
         revision: props.revision,
         template: props.template,
         experience: props.experience.map((role) => ({ ...role })),
@@ -127,6 +148,15 @@ function savedDraft() {
         custom_sections: props.customSections.map((section) => ({
             ...section,
         })),
+        cv: props.cv
+            ? {
+                  profile: { ...props.cv.profile },
+                  projects: props.cv.projects.map((entry) => ({ ...entry })),
+                  certifications: props.cv.certifications.map((entry) => ({
+                      ...entry,
+                  })),
+              }
+            : null,
     };
 }
 
@@ -156,6 +186,8 @@ const leaveDialog = useTemplateRef<HTMLDialogElement>('leave-dialog');
 const exportDialog = useTemplateRef<HTMLDialogElement>('export-dialog');
 const versionDialog = useTemplateRef<HTMLDialogElement>('version-dialog');
 const shareDialog = useTemplateRef<HTMLDialogElement>('share-dialog');
+const conversionDialog = useTemplateRef('conversion-dialog');
+const conversionKind = computed(() => (props.type === 'cv' ? 'resume' : 'cv'));
 const shareInput = useTemplateRef<HTMLInputElement>('share-input');
 const shareMessage = ref('');
 const confirmingRevoke = ref(false);
@@ -575,7 +607,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-    <Head title="Résumé editor" />
+    <Head :title="`${documentCaption} editor`" />
     <main class="studio-theme min-h-dvh bg-background text-foreground">
         <header
             class="sticky top-0 z-10 flex min-h-16 items-center gap-3 border-b bg-card px-4 py-2 sm:px-6"
@@ -599,7 +631,10 @@ onUnmounted(() => {
                 <p
                     class="flex items-center gap-1.5 text-xs text-muted-foreground"
                 >
-                    <Lock class="size-3" aria-hidden="true" /> Private draft
+                    <Lock class="size-3" aria-hidden="true" />
+                    {{
+                        cvVariant ? cvVariantLabels[cvVariant] : 'Private draft'
+                    }}
                 </p>
             </div>
             <p
@@ -711,10 +746,13 @@ onUnmounted(() => {
             class="editor-dialog m-auto w-[calc(100%-2rem)] max-w-md rounded-lg border bg-card p-5 text-card-foreground backdrop:bg-black/40"
             @close="scheduleSave"
         >
-            <h2 id="share-title" class="text-lg font-semibold">Share résumé</h2>
+            <h2 id="share-title" class="text-lg font-semibold">
+                Share {{ documentKind }}
+            </h2>
             <p class="mt-2 text-sm text-muted-foreground">
                 Anyone with the link can view the published version. Review your
-                résumé text and choose which contact fields to include.
+                {{ documentKind }} text and choose which contact fields to
+                include.
             </p>
             <div v-if="share" class="mt-4 space-y-2">
                 <Label for="share-link">Public link</Label>
@@ -772,7 +810,7 @@ onUnmounted(() => {
                     />Allow PDF download
                 </label>
                 <p
-                    v-if="form.isDirty || recovery || revision === 0"
+                    v-if="form.isDirty || recovery || !hasSavedContent"
                     class="text-sm text-muted-foreground"
                 >
                     Save the draft before publishing.
@@ -796,7 +834,7 @@ onUnmounted(() => {
                             form.processing ||
                             form.isDirty ||
                             Boolean(recovery) ||
-                            revision === 0
+                            !hasSavedContent
                         "
                         >{{
                             share
@@ -856,6 +894,10 @@ onUnmounted(() => {
             </form>
         </dialog>
 
+        <DocumentDraftDialog
+            ref="conversion-dialog"
+            :source="{ id, title, revision }"
+        />
         <div
             class="mx-auto grid max-w-screen-2xl lg:grid-cols-[minmax(19rem,24rem)_minmax(0,1fr)]"
         >
@@ -896,9 +938,11 @@ onUnmounted(() => {
                     them before selecting Save draft.
                 </p>
                 <div
-                    class="flex items-center justify-between gap-2 border-b px-5 py-4 sm:px-6"
+                    class="flex flex-wrap items-center gap-2 border-b px-5 py-4 sm:px-6"
                 >
-                    <h2 id="resume-content" class="font-semibold">Content</h2>
+                    <h2 id="resume-content" class="mr-auto font-semibold">
+                        Content
+                    </h2>
                     <a
                         href="#live-preview"
                         class="text-sm font-medium text-accent-foreground underline underline-offset-4 lg:hidden"
@@ -909,8 +953,22 @@ onUnmounted(() => {
                         variant="outline"
                         :disabled="form.processing"
                         @click="openShare"
-                        >Share résumé</Button
+                        >Share {{ documentKind }}</Button
                     >
+                    <Button
+                        type="button"
+                        variant="outline"
+                        :disabled="
+                            editingLocked ||
+                            form.processing ||
+                            form.isDirty ||
+                            Boolean(form.errors.revision)
+                        "
+                        @click="conversionDialog?.open(conversionKind)"
+                    >
+                        Convert to
+                        {{ conversionKind === 'cv' ? 'CV' : 'résumé' }}
+                    </Button>
                 </div>
                 <div
                     v-if="form.errors.revision"
@@ -966,6 +1024,9 @@ onUnmounted(() => {
                     </div>
                 </fieldset>
                 <div class="grid gap-2 px-5 py-5 sm:px-6">
+                    <h3 v-if="form.cv" class="mb-2 text-sm font-semibold">
+                        Professional Profile
+                    </h3>
                     <Label for="resume-summary">Professional summary</Label>
                     <textarea
                         id="resume-summary"
@@ -987,6 +1048,38 @@ onUnmounted(() => {
                         role="alert"
                         :message="form.errors.summary"
                     />
+                    <label
+                        v-if="!form.cv"
+                        class="flex w-fit items-center gap-2 text-sm"
+                    >
+                        <input
+                            v-model="form.summary_hidden"
+                            type="checkbox"
+                            class="size-4"
+                            :disabled="editingLocked"
+                        />
+                        Hide professional summary
+                    </label>
+                    <fieldset
+                        v-if="form.cv && cvFields"
+                        :disabled="editingLocked"
+                        class="grid min-w-0 gap-3"
+                    >
+                        <CvFields
+                            :values="form.cv.profile"
+                            :fields="cvFields.profile"
+                            prefix="cv.profile"
+                            :errors="form.errors"
+                        />
+                        <label class="flex w-fit items-center gap-2 text-sm">
+                            <input
+                                v-model="form.cv.profile.hidden"
+                                type="checkbox"
+                                class="size-4"
+                            />
+                            Hide Professional Profile
+                        </label>
+                    </fieldset>
                 </div>
 
                 <section
@@ -1015,14 +1108,14 @@ onUnmounted(() => {
                         v-if="!form.experience.length"
                         class="text-sm text-muted-foreground"
                     >
-                        Add a role to include it in your résumé.
+                        Add a role to include it in your {{ documentKind }}.
                     </p>
                     <p
                         v-if="form.experience.length >= experienceLimit"
                         class="text-sm text-muted-foreground"
                     >
-                        This résumé has {{ experienceLimit }} roles, the maximum
-                        for a draft.
+                        This {{ documentKind }} has {{ experienceLimit }} roles,
+                        the maximum for a draft.
                     </p>
                     <InputError
                         role="alert"
@@ -1223,8 +1316,9 @@ onUnmounted(() => {
                         v-if="form.custom_sections.length >= customSectionLimit"
                         class="text-sm text-muted-foreground"
                     >
-                        This résumé has {{ customSectionLimit }} custom
-                        sections, the maximum for a draft.
+                        This {{ documentKind }} has
+                        {{ customSectionLimit }} custom sections, the maximum
+                        for a draft.
                     </p>
                     <InputError
                         role="alert"
@@ -1318,6 +1412,14 @@ onUnmounted(() => {
                         </Button>
                     </fieldset>
                 </section>
+                <CvEntriesEditor
+                    v-if="form.cv && cvFields"
+                    :draft="form.cv"
+                    :fields="cvFields"
+                    :errors="form.errors"
+                    :limit="cvEntryLimit"
+                    :disabled="editingLocked"
+                />
                 <section
                     aria-labelledby="draft-versions"
                     class="space-y-3 border-t px-5 py-5 sm:px-6"
@@ -1412,13 +1514,13 @@ onUnmounted(() => {
                         class="w-full text-xs text-muted-foreground"
                     >
                         This creative layout can change how applicant tracking
-                        systems read your résumé.
+                        systems read your {{ documentKind }}.
                     </p>
                     <InputError :message="form.errors.template" />
                 </div>
                 <div class="px-3 py-5 sm:px-6 sm:py-8">
                     <article
-                        aria-label="Résumé preview"
+                        :aria-label="`${documentCaption} preview`"
                         :data-template="form.template"
                         class="mx-auto aspect-[210/297] w-full max-w-[39rem] space-y-4 bg-white p-6 text-[#242a2b] shadow-sm sm:p-10 lg:p-12"
                     >
@@ -1462,8 +1564,18 @@ onUnmounted(() => {
                                 </ul>
                             </aside>
                             <div class="min-w-0 space-y-4">
+                                <CvPreview
+                                    v-if="form.cv && cvFields"
+                                    :draft="form.cv"
+                                    :fields="cvFields"
+                                    :summary="form.summary"
+                                    part="profile"
+                                />
                                 <section
-                                    v-if="form.summary.trim()"
+                                    v-else-if="
+                                        !form.summary_hidden &&
+                                        form.summary.trim()
+                                    "
                                     class="space-y-2"
                                 >
                                     <h4
@@ -1551,6 +1663,12 @@ onUnmounted(() => {
                                 }}
                             </p>
                         </section>
+                        <CvPreview
+                            v-if="form.cv && cvFields"
+                            :draft="form.cv"
+                            :fields="cvFields"
+                            part="entries"
+                        />
                         <div class="resume-sections">
                             <section
                                 v-for="section in previewSections"

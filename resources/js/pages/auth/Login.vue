@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { Form, Head } from '@inertiajs/vue3';
+import { Form, Head, usePage } from '@inertiajs/vue3';
+import GoogleSignInButton from '@/components/GoogleSignInButton.vue';
 import InputError from '@/components/InputError.vue';
 import PasswordInput from '@/components/PasswordInput.vue';
 import TextLink from '@/components/TextLink.vue';
@@ -21,11 +22,20 @@ defineProps<{
     status?: string;
     canResetPassword: boolean;
     canRegister: boolean;
+    googleAvailable: boolean;
+    googlePreview: boolean;
 }>();
+
+const page = usePage();
 </script>
 
 <template>
     <Head title="Sign in" />
+
+    <div v-if="googleAvailable || googlePreview" class="mb-4 grid gap-2">
+        <GoogleSignInButton :available="googleAvailable" />
+        <InputError role="alert" :message="page.props.errors.google" />
+    </div>
 
     <div
         v-if="status"

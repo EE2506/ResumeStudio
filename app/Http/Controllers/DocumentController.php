@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Http\Requests\UpdateDocumentRequest;
 use App\Models\Document;
 use App\Models\User;
+use App\Support\CvSections;
 use App\Support\ResumePdf;
 use Illuminate\Encryption\Encrypter;
 use Illuminate\Http\RedirectResponse;
@@ -25,24 +26,115 @@ class DocumentController extends Controller
     public function store(Request $request): RedirectResponse
     {
         Gate::authorize('create', Document::class);
-        $input = $request->validate(['title' => ['required', 'string', 'max:120']]);
+        $input = $request->validate($this->draftRules($request));
 
         DB::transaction(function () use ($request, $input): void {
             // Lock the owner so concurrent requests cannot claim the same final draft slot.
             $owner = User::query()->whereKey($request->user()->getAuthIdentifier())->lockForUpdate()->firstOrFail();
             Gate::forUser($owner)->authorize('create', Document::class);
 
-            if ($owner->membershipPlan() === 'Normal' && $owner->documents()->count() >= Document::NORMAL_LIMIT) {
-                throw ValidationException::withMessages([
-                    'quota' => 'Your Normal plan has reached its five-document limit.',
-                ]);
-            }
-
-            $document = $owner->documents()->create(['title' => $input['title']]);
+            $this->ensureDraftSlot($owner);
+            $document = $owner->documents()->create($this->draftAttributes($input));
             $this->recordEvent($document, 'document.created');
         }, attempts: 3);
 
-        return to_route('dashboard');
+        return to_route('dashboard')->with('documentStatus', 'Draft created.');
+    }
+
+    public function convert(Request $request, Document $document): RedirectResponse
+    {
+        Gate::authorize('view', $document);
+        $input = $request->validate([
+            'type' => ['required', Rule::in(array_diff(Document::TYPES, [$document->type]))],
+            'revision' => ['required', 'integer', 'min:0'],
+        ] + $this->draftRules($request));
+
+        $copy = DB::transaction(function () use ($request, $document, $input): Document {
+            // Match the owner-then-document lock order used for lifecycle changes.
+            $owner = User::query()->whereKey($request->user()->getAuthIdentifier())->lockForUpdate()->firstOrFail();
+            Gate::forUser($owner)->authorize('create', Document::class);
+            $source = $this->lockRevision($document, (int) $input['revision']);
+            $this->ensureDraftSlot($owner);
+
+            $copy = $owner->documents()->make($this->draftAttributes($input));
+            if ($source->content !== null) {
+                $content = $source->content;
+                if (Document::summaryIsHidden($source->type, $content)) {
+                    if ($copy->type === 'cv') {
+                        $content['cv']['profile']['hidden'] = true;
+                    } else {
+                        $content['summary_hidden'] = true;
+                    }
+                } elseif ($copy->type === 'resume') {
+                    unset($content['summary_hidden']);
+                }
+                $copy->content = $content;
+                $copy->schema_version = $source->schema_version;
+                $copy->revision = 1;
+            }
+            $copy->save();
+            $this->recordEvent($copy, 'document.created');
+
+            return $copy;
+        }, attempts: 3);
+
+        return to_route('documents.show', $copy, status: 303);
+    }
+
+    public function lifecycle(Request $request, Document $document): RedirectResponse
+    {
+        Gate::authorize('manage', $document);
+        $input = $request->validate([
+            'action' => ['required', Rule::in(['archive', 'trash', 'restore'])],
+            'revision' => ['required', 'integer', 'min:0'],
+        ]);
+
+        [$view, $message] = DB::transaction(function () use ($request, $document, $input): array {
+            // The same owner lock protects both mutations that can claim a document slot.
+            $owner = User::query()->whereKey($request->user()->getAuthIdentifier())->lockForUpdate()->firstOrFail();
+            $current = $owner->documents()->withTrashed()->whereKey($document->id)->lockForUpdate()->firstOrFail();
+            Gate::forUser($owner)->authorize('manage', $current);
+            if ($current->revision !== (int) $input['revision']) {
+                throw ValidationException::withMessages(['revision' => 'This draft changed. Reload the document list and try again.']);
+            }
+
+            $view = $current->trashed() ? 'trash' : ($current->archived_at === null ? 'active' : 'archive');
+            $action = $input['action'];
+            abort_if(($action === 'archive' && $view !== 'active')
+                || ($action === 'trash' && $view === 'trash')
+                || ($action === 'restore' && $view === 'active'), 404);
+
+            if ($action === 'archive') {
+                $current->archived_at = now();
+                $event = 'archived';
+                $message = 'Draft archived.';
+            } elseif ($action === 'trash') {
+                $current->deleted_at = now();
+                DB::table('document_shares')->where('document_id', $current->id)->delete();
+                $event = 'trashed';
+                $message = 'Draft moved to Trash.';
+            } else {
+                if ($current->deleted_at !== null) {
+                    if ($current->deleted_at->addDays(Document::RECOVERY_DAYS)->lte(now())) {
+                        throw ValidationException::withMessages(['action' => 'The recovery period for this draft has ended.']);
+                    }
+                    $this->ensureDraftSlot($owner);
+                    $current->deleted_at = null;
+                } else {
+                    $current->archived_at = null;
+                }
+                $event = 'restored';
+                $message = 'Draft restored.';
+            }
+
+            $current->revision++;
+            $current->save();
+            $this->recordEvent($current, 'document.'.$event);
+
+            return [$view, $message];
+        }, attempts: 3);
+
+        return to_route('dashboard', $view === 'active' ? [] : ['view' => $view], 303)->with('documentStatus', $message);
     }
 
     public function show(Request $request, Document $document): Response
@@ -55,12 +147,16 @@ class DocumentController extends Controller
         return Inertia::render('documents/Show', [
             'id' => $document->id,
             'title' => $document->title,
+            'type' => $document->type,
+            'cvVariant' => $document->resolvedCvVariant(),
+            'hasSavedContent' => $document->getRawOriginal('content') !== null,
             'revision' => $document->revision,
             'recoveryKey' => hash_hmac('sha256', "resume-editor-recovery:{$document->id}:".$request->session()->getId(), app(Encrypter::class)->getKey()),
             'template' => $content['template'] ?? Document::DEFAULT_TEMPLATE,
             'templates' => Document::TEMPLATES,
             'basics' => array_replace(Document::EMPTY_BASICS, $content['basics'] ?? []),
             'summary' => $content['summary'] ?? '',
+            'summaryHidden' => Document::summaryIsHidden($document->type, $content),
             'experience' => $content['experience'] ?? [],
             'experienceLimit' => Document::EXPERIENCE_LIMIT,
             'skills' => implode("\n", $content['skills'] ?? []),
@@ -68,6 +164,9 @@ class DocumentController extends Controller
             'skillTextLimit' => Document::SKILL_TEXT_LIMIT,
             'customSections' => $content['custom_sections'] ?? [],
             'customSectionLimit' => Document::CUSTOM_SECTION_LIMIT,
+            'cv' => $document->type === 'cv' ? CvSections::draft($content['cv'] ?? []) : null,
+            'cvFields' => $document->type === 'cv' ? CvSections::FIELDS : null,
+            'cvEntryLimit' => CvSections::ENTRY_LIMIT,
             'versions' => DB::table('document_versions')->where('document_id', $document->id)
                 ->orderByDesc('revision')->limit(20)->get(['revision', 'saved_at']),
             'share' => $share === null ? null : [
@@ -91,6 +190,9 @@ class DocumentController extends Controller
                 'basics' => array_replace(Document::EMPTY_BASICS, array_filter($input['basics'], fn ($value): bool => $value !== null)),
                 'summary' => $input['summary'] ?? '',
             ]);
+            if ($current->type === 'resume' && isset($input['summary_hidden'])) {
+                $content['summary_hidden'] = (bool) $input['summary_hidden'];
+            }
             if (isset($input['template'])) {
                 $content['template'] = $input['template'];
                 $current->schema_version = max($current->schema_version, 4);
@@ -121,6 +223,11 @@ class DocumentController extends Controller
                     'body' => $section['body'] ?? '',
                 ], $input['custom_sections']);
                 $current->schema_version = max($current->schema_version, 3);
+            }
+
+            if (isset($input['cv'])) {
+                $content['cv'] = CvSections::draft(array_replace($content['cv'] ?? [], $input['cv']));
+                $current->schema_version = max($current->schema_version, 5);
             }
 
             $current->content = $content;
@@ -165,12 +272,16 @@ class DocumentController extends Controller
         ]);
         DB::transaction(function () use ($document, $input): void {
             $current = $this->lockRevision($document, (int) $input['revision'], 'share');
-            $content = $current->content ?? [];
+            $content = $current->content;
+            if ($content === null) {
+                throw ValidationException::withMessages(['revision' => 'Save the draft before publishing.'])->errorBag('share');
+            }
             $contactFields = $input['contact_fields'];
             $allowedBasics = array_fill_keys(['name', ...$contactFields], true);
 
             // Copy the public document schema without the private draft title or editor identifiers.
             $snapshot = [
+                'type' => $current->type,
                 'basics' => array_intersect_key($content['basics'] ?? [], $allowedBasics),
                 'summary' => $content['summary'] ?? '',
                 'template' => $content['template'] ?? Document::DEFAULT_TEMPLATE,
@@ -178,6 +289,13 @@ class DocumentController extends Controller
                 'skills' => $content['skills'] ?? [],
                 'custom_sections' => array_map(static fn (array $section): array => array_intersect_key($section, ['title' => true, 'body' => true]), $content['custom_sections'] ?? []),
             ];
+            if ($current->type === 'cv') {
+                $snapshot['cv'] = CvSections::visible($content['cv'] ?? [], public: true);
+            }
+            if (Document::summaryIsHidden($current->type, $content)) {
+                unset($snapshot['summary']);
+            }
+
             $existing = DB::table('document_shares')->where('document_id', $current->id)->first();
             $token = $existing ? Crypt::decryptString($existing->encrypted_token) : bin2hex(random_bytes(24));
             DB::table('document_shares')->updateOrInsert(['document_id' => $current->id], [
@@ -222,7 +340,7 @@ class DocumentController extends Controller
         }
 
         $this->recordEvent($document, 'document.pdf_generated');
-        $name = substr(Str::slug($document->title), 0, 80) ?: 'resume';
+        $name = substr(Str::slug($document->title), 0, 80) ?: ($document->type === 'cv' ? 'cv' : 'resume');
         $headers = new ResponseHeaderBag;
 
         return response($bytes, 200, [
@@ -230,6 +348,37 @@ class DocumentController extends Controller
             'Content-Disposition' => $headers->makeDisposition('attachment', "{$name}.pdf"),
             'Cache-Control' => 'private, no-store',
         ]);
+    }
+
+    /** @return array<string, list<mixed>> */
+    private function draftRules(Request $request): array
+    {
+        return [
+            'title' => ['required', 'string', 'max:120'],
+            'type' => ['sometimes', 'required', Rule::in(Document::TYPES)],
+            'cv_variant' => ['sometimes', 'nullable', Rule::prohibitedIf($request->input('type') !== 'cv'), Rule::in(Document::CV_VARIANTS)],
+        ];
+    }
+
+    /** @param array<string, mixed> $input
+     * @return array{title: string, type: string, cv_variant: string|null}
+     */
+    private function draftAttributes(array $input): array
+    {
+        $type = $input['type'] ?? 'resume';
+
+        return [
+            'title' => $input['title'],
+            'type' => $type,
+            'cv_variant' => $type === 'cv' ? ($input['cv_variant'] ?? Document::DEFAULT_CV_VARIANT) : null,
+        ];
+    }
+
+    private function ensureDraftSlot(User $owner): void
+    {
+        if ($owner->membershipPlan() === 'Normal' && $owner->documents()->count() >= Document::NORMAL_LIMIT) {
+            throw ValidationException::withMessages(['quota' => 'Your Normal plan has reached its five-document limit.']);
+        }
     }
 
     private function recordEvent(Document $document, string $event): void

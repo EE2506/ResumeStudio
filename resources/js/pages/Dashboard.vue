@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Form, Head, Link } from '@inertiajs/vue3';
+import { Head, Link, useForm } from '@inertiajs/vue3';
 import {
     ChevronRight,
     FileText,
@@ -10,7 +10,9 @@ import {
     ShieldCheck,
     Sun,
 } from '@lucide/vue';
+import { nextTick, ref, useTemplateRef } from 'vue';
 import AppLogo from '@/components/AppLogo.vue';
+import DocumentDraftDialog from '@/components/DocumentDraftDialog.vue';
 import InputError from '@/components/InputError.vue';
 import UserMenuContent from '@/components/UserMenuContent.vue';
 import { Button } from '@/components/ui/button';
@@ -19,26 +21,88 @@ import {
     DropdownMenuContent,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { useAppearance } from '@/composables/useAppearance';
 import { getInitials } from '@/composables/useInitials';
 import { dashboard } from '@/routes';
-import { show, store } from '@/routes/documents';
+import { lifecycle, show } from '@/routes/documents';
 import { edit as editProfile } from '@/routes/profile';
 import { edit as editSecurity } from '@/routes/security';
+import { cvVariantLabels } from '@/types/cv';
+import type { CvVariant } from '@/types/cv';
+
+type Draft = {
+    id: string;
+    title: string;
+    type: 'resume' | 'cv';
+    cvVariant: CvVariant | null;
+    revision: number;
+    recoveryEndsAt: string | null;
+    canRestore: boolean;
+};
 
 defineProps<{
     memberName: string;
     plan: 'Normal' | 'Plus';
     documentLimit: number | null;
+    savedDocumentCount: number | null;
+    documentView: 'active' | 'archive' | 'trash';
+    documentStatus?: string;
+    recoveryDays: number;
     documents: {
-        data: { id: string; title: string }[];
+        data: Draft[];
         total: number;
         prev_page_url: string | null;
         next_page_url: string | null;
     } | null;
 }>();
+
+const documentViews = [
+    { id: 'active', label: 'Recent documents', empty: 'No documents yet' },
+    { id: 'archive', label: 'Archive', empty: 'No archived drafts' },
+    { id: 'trash', label: 'Trash', empty: 'Trash is empty' },
+] as const;
+const viewLabel = Object.fromEntries(
+    documentViews.map((view) => [view.id, view.label]),
+);
+const emptyLabel = Object.fromEntries(
+    documentViews.map((view) => [view.id, view.empty]),
+);
+const dateFormat = new Intl.DateTimeFormat('en-PH', {
+    dateStyle: 'medium',
+    timeZone: 'Asia/Manila',
+});
+const trashDialog = useTemplateRef<HTMLDialogElement>('trash-dialog');
+const draftDialog = useTemplateRef('draft-dialog');
+const documentsHeading =
+    useTemplateRef<HTMLHeadingElement>('documents-heading');
+const trashTarget = ref<Draft | null>(null);
+const actionForm = useForm<{
+    action: 'archive' | 'trash' | 'restore';
+    revision: number;
+}>({
+    action: 'archive',
+    revision: 0,
+});
+
+function changeState(draft: Draft, action: 'archive' | 'trash' | 'restore') {
+    actionForm.clearErrors();
+    actionForm.action = action;
+    actionForm.revision = draft.revision;
+    actionForm.patch(lifecycle.url(draft.id), {
+        preserveScroll: true,
+        onSuccess: async () => {
+            trashDialog.value?.close();
+            await nextTick();
+            documentsHeading.value?.focus();
+        },
+    });
+}
+
+function confirmTrash(draft: Draft) {
+    actionForm.clearErrors();
+    trashTarget.value = draft;
+    trashDialog.value?.showModal();
+}
 
 const { resolvedAppearance, updateAppearance } = useAppearance();
 const links = [
@@ -168,72 +232,83 @@ const links = [
                             v-if="documentLimit !== null && documents"
                             class="text-sm leading-relaxed text-muted-foreground"
                         >
-                            {{ documents.total }} of {{ documentLimit }} saved
-                            documents
+                            {{ savedDocumentCount }} of
+                            {{ documentLimit }} saved documents
                         </p>
                     </div>
                 </section>
 
-                <Form
-                    v-if="documents"
-                    v-bind="store.form()"
-                    v-slot="{ errors, processing, recentlySuccessful }"
+                <section
+                    v-if="documents && documentView === 'active'"
                     aria-labelledby="create-document"
-                    reset-on-success
                     class="space-y-3 rounded-lg border bg-card p-5 lg:p-6"
                 >
                     <h2 id="create-document" class="font-semibold">
-                        Create a résumé draft
+                        Create a résumé or CV
                     </h2>
-                    <div
-                        class="flex flex-col items-start gap-3 sm:flex-row sm:items-end"
-                    >
-                        <div class="grid w-full max-w-lg gap-2">
-                            <Label for="document-title">Draft title</Label>
-                            <Input
-                                id="document-title"
-                                name="title"
-                                required
-                                maxlength="120"
-                                placeholder="e.g. Operations résumé"
-                                class="h-12"
-                                :aria-invalid="Boolean(errors.title)"
-                                :aria-describedby="
-                                    errors.title
-                                        ? 'draft-title-error'
-                                        : undefined
-                                "
-                            />
-                        </div>
+                    <div class="flex flex-wrap gap-3">
                         <Button
-                            type="submit"
-                            class="h-12 shrink-0"
-                            :disabled="processing"
+                            type="button"
+                            class="min-h-11"
+                            @click="draftDialog?.open('resume')"
                         >
-                            <Plus aria-hidden="true" /> Create document
+                            <Plus aria-hidden="true" /> Create résumé
+                        </Button>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            class="min-h-11"
+                            @click="draftDialog?.open('cv')"
+                        >
+                            <Plus aria-hidden="true" /> Create CV
                         </Button>
                     </div>
-                    <InputError
-                        id="draft-title-error"
-                        role="alert"
-                        :message="errors.title"
-                    />
-                    <InputError role="alert" :message="errors.quota" />
-                    <p
-                        v-if="recentlySuccessful"
-                        role="status"
-                        class="text-sm text-accent-foreground"
-                    >
-                        Draft created.
-                    </p>
-                </Form>
+                    <DocumentDraftDialog ref="draft-dialog" />
+                </section>
 
                 <section v-if="documents" aria-labelledby="recent-documents">
+                    <nav
+                        aria-label="Document views"
+                        class="mb-4 flex flex-wrap gap-2"
+                    >
+                        <Link
+                            v-for="view in documentViews"
+                            :key="view.id"
+                            :href="
+                                dashboard({
+                                    query:
+                                        view.id === 'active'
+                                            ? {}
+                                            : { view: view.id },
+                                })
+                            "
+                            :aria-current="
+                                documentView === view.id ? 'page' : undefined
+                            "
+                            class="rounded-md px-3 py-2 text-sm font-medium hover:bg-muted aria-[current=page]:bg-accent aria-[current=page]:text-accent-foreground"
+                            >{{ view.label }}</Link
+                        >
+                    </nav>
+                    <p
+                        v-if="documentStatus"
+                        role="status"
+                        class="mb-3 text-sm text-accent-foreground"
+                    >
+                        {{ documentStatus }}
+                    </p>
+                    <InputError
+                        v-if="!trashTarget"
+                        role="alert"
+                        class="mb-3"
+                        :message="Object.values(actionForm.errors)[0]"
+                    />
                     <h2
                         id="recent-documents"
+                        ref="documents-heading"
+                        tabindex="-1"
                         class="mb-3 text-base font-semibold"
                     >
-                        Recent documents
+                        {{ viewLabel[documentView] }}
                     </h2>
                     <ul
                         v-if="documents.data.length"
@@ -242,11 +317,12 @@ const links = [
                         <li
                             v-for="document in documents.data"
                             :key="document.id"
-                            class="min-w-0"
+                            class="min-w-0 rounded-lg border bg-card"
                         >
                             <Link
+                                v-if="documentView === 'active'"
                                 :href="show(document.id)"
-                                class="flex h-full min-w-0 items-start gap-3 rounded-lg border bg-card p-4 hover:border-ring focus-visible:outline-2 focus-visible:outline-ring"
+                                class="flex min-w-0 items-start gap-3 rounded-t-lg p-4 hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
                             >
                                 <span
                                     class="grid size-9 shrink-0 place-items-center rounded-md bg-accent text-accent-foreground"
@@ -261,21 +337,89 @@ const links = [
                                     >
                                     <span
                                         class="block text-xs text-muted-foreground"
-                                        >Private draft</span
+                                        >{{
+                                            document.cvVariant
+                                                ? cvVariantLabels[
+                                                      document.cvVariant
+                                                  ]
+                                                : 'Private draft'
+                                        }}</span
                                     >
                                 </span>
                             </Link>
+                            <div v-else class="space-y-1 p-4">
+                                <p class="text-sm font-semibold wrap-anywhere">
+                                    {{ document.title }}
+                                </p>
+                                <p class="text-xs text-muted-foreground">
+                                    {{
+                                        document.type === 'cv' ? 'CV' : 'Résumé'
+                                    }}
+                                </p>
+                                <p
+                                    v-if="document.recoveryEndsAt"
+                                    class="text-xs text-muted-foreground"
+                                >
+                                    {{
+                                        document.canRestore
+                                            ? 'Recover by'
+                                            : 'Recovery ended'
+                                    }}
+                                    {{
+                                        dateFormat.format(
+                                            new Date(document.recoveryEndsAt),
+                                        )
+                                    }}
+                                </p>
+                            </div>
+                            <div
+                                class="flex flex-wrap items-center gap-2 border-t px-3 py-2"
+                            >
+                                <Button
+                                    v-if="documentView === 'active'"
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    :disabled="actionForm.processing"
+                                    :aria-label="`Archive ${document.title}`"
+                                    @click="changeState(document, 'archive')"
+                                    >Archive</Button
+                                >
+                                <Button
+                                    v-else-if="document.canRestore"
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    :disabled="actionForm.processing"
+                                    :aria-label="`Restore ${document.title}`"
+                                    @click="changeState(document, 'restore')"
+                                    >Restore</Button
+                                >
+                                <Button
+                                    v-if="documentView !== 'trash'"
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    :disabled="actionForm.processing"
+                                    :aria-label="`Move ${document.title} to Trash`"
+                                    @click="confirmTrash(document)"
+                                    >Move to Trash</Button
+                                >
+                            </div>
                         </li>
                     </ul>
                     <div
                         v-else
                         class="space-y-1 rounded-lg border bg-card p-5 lg:p-6"
                     >
-                        <p class="text-sm font-semibold">No documents yet</p>
+                        <p class="text-sm font-semibold">
+                            {{ emptyLabel[documentView] }}
+                        </p>
                         <p
+                            v-if="documentView === 'active'"
                             class="text-sm leading-relaxed text-muted-foreground"
                         >
-                            Create a résumé draft to start your document list.
+                            Create a résumé or CV to start your document list.
                         </p>
                     </div>
                     <nav
@@ -299,6 +443,56 @@ const links = [
                         >
                     </nav>
                 </section>
+                <dialog
+                    ref="trash-dialog"
+                    aria-labelledby="trash-title"
+                    aria-describedby="trash-note"
+                    class="m-auto w-[calc(100%-2rem)] max-w-sm rounded-lg border bg-card p-5 text-card-foreground backdrop:bg-black/40"
+                    @cancel="actionForm.processing && $event.preventDefault()"
+                    @close="trashTarget = null"
+                >
+                    <form
+                        class="space-y-4"
+                        @submit.prevent="
+                            trashTarget && changeState(trashTarget, 'trash')
+                        "
+                    >
+                        <h2 id="trash-title" class="text-lg font-semibold">
+                            Move draft to Trash?
+                        </h2>
+                        <p
+                            id="trash-note"
+                            class="text-sm text-muted-foreground"
+                        >
+                            You can restore this draft for
+                            {{ recoveryDays }} days. Moving it to Trash revokes
+                            its public link.
+                        </p>
+                        <InputError
+                            role="alert"
+                            :message="
+                                actionForm.errors.revision ||
+                                actionForm.errors.action
+                            "
+                        />
+                        <div class="flex flex-wrap justify-end gap-2">
+                            <Button
+                                type="button"
+                                variant="outline"
+                                autofocus
+                                :disabled="actionForm.processing"
+                                @click="trashDialog?.close()"
+                                >Cancel</Button
+                            >
+                            <Button
+                                type="submit"
+                                variant="destructive"
+                                :disabled="actionForm.processing"
+                                >Move to Trash</Button
+                            >
+                        </div>
+                    </form>
+                </dialog>
             </main>
         </div>
     </div>

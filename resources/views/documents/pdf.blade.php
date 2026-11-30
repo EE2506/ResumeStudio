@@ -6,7 +6,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <meta name="robots" content="noindex, nofollow, noarchive">
     @endif
-    <title>Résumé</title>
+    <title>{{ $documentLabel }}</title>
     <style>
         @page { margin: 42pt; }
         body { margin: 0; color: #242a2b; font: 10pt/1.35 'DejaVu Sans', sans-serif; word-wrap: break-word; }
@@ -74,9 +74,14 @@
         @endif
         <div class="resume-main">
 
-    @if ($summary !== '')
-        <h2>Professional Summary</h2>
-        <p>{!! nl2br(e($summary)) !!}</p>
+    @if ($summary !== '' || array_filter($cv['profile'], fn ($value) => $value !== ''))
+        <h2>{{ $documentLabel === 'CV' ? 'Professional Profile' : 'Professional Summary' }}</h2>
+        @if ($summary !== '') <p>{!! nl2br(e($summary)) !!}</p> @endif
+        @foreach ($cvFields['profile'] as $key => $field)
+            @if (($cv['profile'][$key] ?? '') !== '')
+                <p><strong>{{ $field['label'] }}</strong> {!! nl2br(e($cv['profile'][$key])) !!}</p>
+            @endif
+        @endforeach
     @endif
 
     @if ($experience)
@@ -108,6 +113,26 @@
         <h2>{{ $rail ? 'Additional Skills' : 'Skills' }}</h2>
         <p>{{ implode(' · ', array_slice($skills, count($rail))) }}</p>
     @endif
+
+    @foreach (['projects' => ['Projects', 'name'], 'certifications' => ['Certifications and Licenses', 'title']] as $group => [$heading, $titleKey])
+        @if ($cv[$group])
+            <h2>{{ $heading }}</h2>
+            @foreach ($cv[$group] as $entry)
+                <h3>{{ $entry[$titleKey] }}</h3>
+                @foreach ($cvFields[$group] as $key => $field)
+                    @if ($key !== $titleKey && ($entry[$key] ?? '') !== '')
+                        @if ($field['type'] === 'url')
+                            @if (\Illuminate\Support\Str::isUrl($entry[$key], ['http', 'https']))
+                                <p><a href="{{ $entry[$key] }}">{{ $field['label'] }}</a></p>
+                            @endif
+                        @else
+                            <p><strong>{{ $field['label'] }}</strong> {!! nl2br(e($entry[$key])) !!}</p>
+                        @endif
+                    @endif
+                @endforeach
+            @endforeach
+        @endif
+    @endforeach
 
     @foreach ($sections as $section)
         <section @class(['panel' => $template === 'portfolio-grid', 'compact' => $template === 'portfolio-grid' && mb_strlen($section['title'].$section['body']) <= 200 && substr_count($section['body'], "\n") <= 3])>

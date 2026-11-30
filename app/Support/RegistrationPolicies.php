@@ -3,8 +3,10 @@
 namespace App\Support;
 
 use App\Models\LegalVersion;
+use App\Models\User;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class RegistrationPolicies
 {
@@ -12,6 +14,51 @@ class RegistrationPolicies
         'terms' => 'acceptance',
         'privacy' => 'acknowledgement',
     ];
+
+    /** @return array<string, list<string>> */
+    public function rules(): array
+    {
+        return [
+            'acceptance' => ['accepted'],
+            'acknowledgement' => ['accepted'],
+            'terms_version' => ['required', 'integer'],
+            'privacy_version' => ['required', 'integer'],
+        ];
+    }
+
+    /** @param array<string, mixed> $input */
+    public function createAccount(array $input, ?string $googleHash = null, bool $verified = false): User
+    {
+        return DB::transaction(function () use ($input, $googleHash, $verified): User {
+            $versions = $this->current(lock: true);
+            foreach ($versions as $slug => $version) {
+                if ((int) $input[$slug.'_version'] !== $version->id) {
+                    throw ValidationException::withMessages([
+                        'policies' => 'The policies changed. Review the current versions before continuing.',
+                    ]);
+                }
+            }
+
+            $user = new User(['name' => $input['name'], 'email' => $input['email'], 'password' => $input['password']]);
+            $user->forceFill([
+                'google_subject_hash' => $googleHash,
+                'email_verified_at' => $verified ? now() : null,
+            ])->save();
+            $recordedAt = now();
+            DB::table('user_memberships')->insert(['user_id' => $user->id, 'assigned_at' => $recordedAt]);
+            foreach (self::REQUIRED as $slug => $type) {
+                DB::table('policy_acceptances')->insert([
+                    'user_id' => $user->id,
+                    'legal_version_id' => $versions[$slug]->id,
+                    'type' => $type,
+                    'channel' => $googleHash === null ? 'email' : 'google',
+                    'recorded_at' => $recordedAt,
+                ]);
+            }
+
+            return $user;
+        }, attempts: 3);
+    }
 
     /** @return Collection<string, LegalVersion> */
     public function current(bool $lock = false): Collection

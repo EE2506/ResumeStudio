@@ -12,7 +12,7 @@ class ResumePdf
 {
     public function render(Document $document, string $paper): string
     {
-        return $this->renderView($this->view($document->content ?? [], $document->title), $paper);
+        return $this->renderView($this->view(['type' => $document->type] + ($document->content ?? []), $document->title), $paper);
     }
 
     public function renderView(View $view, string $paper): string
@@ -32,7 +32,7 @@ class ResumePdf
     }
 
     /** @param array<string, mixed> $content */
-    public function view(array $content, string $fallbackName = 'Résumé'): View
+    public function view(array $content, ?string $fallbackName = null): View
     {
         $basics = array_replace(Document::EMPTY_BASICS, $content['basics'] ?? []);
         $phone = preg_replace('/[^0-9+]/', '', $basics['phone']) ?? '';
@@ -51,14 +51,20 @@ class ResumePdf
             }
         }
 
+        $label = ($content['type'] ?? null) === 'cv' ? 'CV' : 'Résumé';
+        $cv = $label === 'CV' ? ($content['cv'] ?? []) : [];
+
         return view('documents.pdf', [
-            'name' => $basics['name'] ?: $fallbackName,
+            'name' => $basics['name'] ?: ($fallbackName ?? $label),
+            'documentLabel' => $label,
             'template' => $template,
             'rail' => $rail,
             'basics' => $basics,
             'website' => Str::isUrl($basics['website'], ['http', 'https']) ? $basics['website'] : '',
             'phone' => $phone,
-            'summary' => $content['summary'] ?? '',
+            'summary' => Document::summaryIsHidden($content['type'] ?? 'resume', $content) ? '' : ($content['summary'] ?? ''),
+            'cv' => CvSections::visible($cv),
+            'cvFields' => CvSections::FIELDS,
             'experience' => $content['experience'] ?? [],
             'skills' => $skills,
             'sections' => $content['custom_sections'] ?? [],

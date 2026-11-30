@@ -7,6 +7,7 @@ namespace App\Providers;
 use App\Actions\Fortify\CreateNewUser;
 /* @end-chisel-registration */
 use App\Actions\Fortify\ResetUserPassword;
+use App\Http\Controllers\GoogleAuthController;
 use App\Support\RegistrationPolicies;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
@@ -55,6 +56,8 @@ class FortifyServiceProvider extends ServiceProvider
     private function configureViews(): void
     {
         Fortify::loginView(fn (Request $request) => Inertia::render('auth/Login', [
+            'googleAvailable' => GoogleAuthController::available(),
+            'googlePreview' => GoogleAuthController::enabled(),
             'canResetPassword' => Features::enabled(Features::resetPasswords()),
             'canRegister' => Features::enabled(Features::registration()),
             'status' => $request->session()->get('status'),
@@ -78,6 +81,8 @@ class FortifyServiceProvider extends ServiceProvider
 
         /* @chisel-registration */
         Fortify::registerView(fn () => Inertia::render('auth/Register', [
+            'googleAvailable' => GoogleAuthController::available(),
+            'googlePreview' => GoogleAuthController::enabled(),
             'passwordRules' => Password::defaults()->toPasswordRulesString(),
             'policies' => app(RegistrationPolicies::class)->registrationProps(),
         ]));

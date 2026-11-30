@@ -3,6 +3,7 @@
 namespace App\Http\Requests;
 
 use App\Models\Document;
+use App\Support\CvSections;
 use Closure;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\Gate;
@@ -31,6 +32,7 @@ class UpdateDocumentRequest extends FormRequest
             'basics.location' => ['nullable', 'string', 'max:120'],
             'basics.website' => ['nullable', 'url:http,https', 'max:255'],
             'summary' => ['present', 'nullable', 'string', 'max:2000'],
+            'summary_hidden' => ['sometimes', 'boolean'],
             'experience' => ['sometimes', 'array', 'list', 'max:'.Document::EXPERIENCE_LIMIT],
             'experience.*' => ['required', 'array:id,title,company,start_date,end_date,current,achievements'],
             'experience.*.id' => ['required', 'uuid', 'distinct:ignore_case'],
@@ -46,7 +48,7 @@ class UpdateDocumentRequest extends FormRequest
             'custom_sections.*.id' => ['required', 'uuid', 'distinct:ignore_case'],
             'custom_sections.*.title' => ['required', 'string', 'max:80'],
             'custom_sections.*.body' => ['nullable', 'string', 'max:1500'],
-        ];
+        ] + CvSections::rules();
     }
 
     /** @return list<Closure(Validator): void> */
@@ -58,6 +60,19 @@ class UpdateDocumentRequest extends FormRequest
             }
 
             $input = $validator->validated();
+            $document = $this->route('document');
+            if (isset($input['cv']) && (! $document instanceof Document || $document->type !== 'cv')) {
+                $validator->errors()->add('cv', 'These sections are available only for CVs.');
+            }
+
+            foreach (['projects' => ['start_date', 'end_date'], 'certifications' => ['issued_on', 'expires_on']] as $section => [$from, $to]) {
+                foreach ($input['cv'][$section] ?? [] as $index => $entry) {
+                    if (isset($entry[$from], $entry[$to]) && $entry[$to] < $entry[$from]) {
+                        $validator->errors()->add("cv.{$section}.{$index}.{$to}", 'Enter a date on or after the first date.');
+                    }
+                }
+            }
+
             $skills = Document::skillLines($input['skills'] ?? null);
             if (count($skills) > Document::SKILL_LIMIT) {
                 $validator->errors()->add('skills', 'Enter up to '.Document::SKILL_LIMIT.' skills.');

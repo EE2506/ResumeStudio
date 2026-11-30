@@ -5,11 +5,13 @@ import { Link } from '@inertiajs/vue3';
 /* @end-chisel-email-verification */
 import { computed } from 'vue';
 import ProfileController from '@/actions/App/Http/Controllers/Settings/ProfileController';
+import GoogleWord from '@/components/GoogleWord.vue';
 import Heading from '@/components/Heading.vue';
 import InputError from '@/components/InputError.vue';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { link as linkGoogle } from '@/routes/google';
 import { edit } from '@/routes/profile';
 /* @chisel-email-verification */
 import { notice } from '@/routes/verification';
@@ -28,6 +30,12 @@ defineOptions({
 
 const page = usePage();
 const user = computed(() => page.props.auth.user);
+
+defineProps<{
+    googleAvailable: boolean;
+    googleConnected: boolean;
+    googleStatus?: string;
+}>();
 </script>
 
 <template>
@@ -97,4 +105,28 @@ const user = computed(() => page.props.auth.user);
             </div>
         </Form>
     </div>
+
+    <section
+        v-if="googleAvailable"
+        class="space-y-3"
+        aria-label="Google sign-in"
+    >
+        <Heading
+            variant="small"
+            title="Google sign-in"
+            description="Manage the Google account you use to sign in"
+        />
+        <p v-if="googleStatus" role="status" class="text-sm">
+            {{ googleStatus }}
+        </p>
+        <p v-else-if="googleConnected" class="text-sm text-muted-foreground">
+            Google account connected.
+        </p>
+        <Form v-else v-bind="linkGoogle.form()" v-slot="{ processing }">
+            <Button type="submit" variant="outline" :disabled="processing">
+                <span>Link <GoogleWord /> account</span>
+            </Button>
+        </Form>
+        <InputError role="alert" :message="page.props.errors.google" />
+    </section>
 </template>

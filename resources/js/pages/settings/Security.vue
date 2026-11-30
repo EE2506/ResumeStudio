@@ -3,6 +3,8 @@ import { Form, Head } from '@inertiajs/vue3';
 import SecurityController from '@/actions/App/Http/Controllers/Settings/SecurityController';
 import Heading from '@/components/Heading.vue';
 import InputError from '@/components/InputError.vue';
+import type { SessionPage } from '@/components/ManageSessions.vue';
+import ManageSessions from '@/components/ManageSessions.vue';
 import PasswordInput from '@/components/PasswordInput.vue';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -19,6 +21,7 @@ import ManageTwoFactor from '@/components/ManageTwoFactor.vue';
 // oxfmt-ignore
 type Props = {
     passwordRules: string;
+    sessions: SessionPage | null;
 } /* @chisel-passkeys */ & ManagePasskeysProps /* @end-chisel-passkeys */ /* @chisel-2fa */ &
     ManageTwoFactorProps; /* @end-chisel-2fa */
 
@@ -110,6 +113,8 @@ defineOptions({
             </div>
         </Form>
     </div>
+
+    <ManageSessions v-if="sessions" :sessions="sessions" />
 
     <!-- @chisel-2fa -->
     <ManageTwoFactor

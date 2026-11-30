@@ -31,11 +31,13 @@ class DocumentShareController extends Controller
     {
         $share = $this->findShare($token);
         abort_unless($share['allow_pdf'], 404);
-        $view = $renderer->view(Document::decryptRevision($share['snapshot']));
+        $content = Document::decryptRevision($share['snapshot']);
+        $view = $renderer->view($content);
+        $name = ($content['type'] ?? null) === 'cv' ? 'cv' : 'resume';
 
         return response($renderer->renderView($view, $paper), 200, self::HEADERS + [
             'Content-Type' => 'application/pdf',
-            'Content-Disposition' => 'attachment; filename="resume.pdf"',
+            'Content-Disposition' => 'attachment; filename="'.$name.'.pdf"',
         ]);
     }
 
@@ -43,7 +45,10 @@ class DocumentShareController extends Controller
     private function findShare(string $token): array
     {
         abort_unless(app()->environment('local', 'testing'), 404);
-        $share = DB::table('document_shares')->where('token_hash', hash('sha256', $token))->first(['snapshot', 'allow_pdf']);
+        $share = DB::table('document_shares')
+            ->join('documents', 'documents.id', '=', 'document_shares.document_id')
+            ->whereNull('documents.deleted_at')
+            ->where('token_hash', hash('sha256', $token))->first(['snapshot', 'allow_pdf']);
         abort_if($share === null, 404);
 
         return ['snapshot' => $share->snapshot, 'allow_pdf' => (bool) $share->allow_pdf];
