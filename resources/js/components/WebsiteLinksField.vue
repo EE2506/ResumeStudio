@@ -8,32 +8,55 @@ import { Input } from '@/components/ui/input';
 const props = defineProps<{
     limit: number;
     maxlength: number;
+    labelLength: number;
+    links: string[];
+    labels: string[];
+    labelError?: string;
+    labelErrors: (string | undefined)[];
     error?: string;
     linkErrors: (string | undefined)[];
 }>();
-const links = defineModel<string[]>({ required: true });
+const emit = defineEmits<{ change: [links: string[], labels: string[]] }>();
 const id = useId();
 const addButton = useTemplateRef<HTMLButtonElement>('add-link');
 
 async function append() {
-    if (links.value.length >= props.limit) return;
-    const index = links.value.length;
-    links.value = [...links.value, ''];
+    if (props.links.length >= props.limit) return;
+    const index = props.links.length;
+    emit('change', [...props.links, ''], [...props.labels, '']);
     await nextTick();
     document.getElementById(`${id}-link-${index}`)?.focus();
 }
 
 function update(index: number, value: string | number) {
-    links.value = links.value.map((link, position) =>
-        position === index ? String(value) : link,
+    emit(
+        'change',
+        props.links.map((link, position) =>
+            position === index ? String(value) : link,
+        ),
+        props.labels,
+    );
+}
+
+function updateLabel(index: number, value: string | number) {
+    emit(
+        'change',
+        props.links,
+        props.links.map((_, position) =>
+            position === index ? String(value) : (props.labels[position] ?? ''),
+        ),
     );
 }
 
 async function remove(index: number) {
-    links.value = links.value.filter((_, position) => position !== index);
+    emit(
+        'change',
+        props.links.filter((_, position) => position !== index),
+        props.labels.filter((_, position) => position !== index),
+    );
     await nextTick();
     const adjacent = document.getElementById(
-        `${id}-link-${Math.min(index, links.value.length - 1)}`,
+        `${id}-link-${Math.min(index, props.links.length - 1)}`,
     );
     (adjacent ?? addButton.value)?.focus();
 }
@@ -79,6 +102,27 @@ async function remove(index: number) {
                     <Trash2 aria-hidden="true" />
                 </Button>
             </div>
+            <label class="grid gap-1 text-xs text-muted-foreground">
+                Link name {{ index + 1 }} (optional)
+                <Input
+                    :model-value="labels[index] ?? ''"
+                    :name="`basics[website_labels][${index}]`"
+                    :maxlength="labelLength"
+                    :aria-invalid="Boolean(labelErrors[index])"
+                    :aria-describedby="
+                        labelErrors[index]
+                            ? `${id}-label-error-${index}`
+                            : undefined
+                    "
+                    class="min-h-11"
+                    @update:model-value="updateLabel(index, $event)"
+                />
+            </label>
+            <InputError
+                :id="`${id}-label-error-${index}`"
+                role="alert"
+                :message="labelErrors[index]"
+            />
             <InputError
                 :id="`${id}-error-${index}`"
                 role="alert"
@@ -86,6 +130,7 @@ async function remove(index: number) {
             />
         </div>
         <InputError role="alert" :message="error" />
+        <InputError role="alert" :message="labelError" />
         <button
             ref="add-link"
             type="button"

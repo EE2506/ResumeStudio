@@ -82,6 +82,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
             'documentLimit' => $plan === 'Normal' ? Document::NORMAL_LIMIT : null,
             'websiteLimit' => Document::WEBSITE_LIMIT,
             'websiteLength' => Document::WEBSITE_LENGTH,
+            'websiteLabelLength' => Document::WEBSITE_LABEL_LENGTH,
+            'companyAddressLength' => Document::COMPANY_ADDRESS_LENGTH,
             'documentStatus' => $request->session()->get('documentStatus'),
             'recoveryDays' => Document::RECOVERY_DAYS,
             'developerMode' => WorkspaceAvailability::enabled() && DeveloperAccess::hasSession($user, $request) ? $request->session()->get(DeveloperAccess::MODE_SESSION, 'developer') : null,

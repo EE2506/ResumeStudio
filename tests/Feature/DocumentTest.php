@@ -476,28 +476,33 @@ class DocumentTest extends TestCase
         ]);
         $this->get($shared)->assertOk()->assertSee('href="'.$links[0].'"', false);
 
-        $payload = ['revision' => 1, 'summary' => 'Example', 'basics' => ['websites' => $links]];
+        $labels = ['Portfolio', 'GitHub'];
+        $payload = ['revision' => 1, 'summary' => 'Example', 'basics' => ['websites' => $links, 'website_labels' => $labels]];
         $unsafe = array_replace($payload, ['basics' => ['websites' => [$links[0], 'javascript:alert(1)']]]);
         $this->patchJson($update, $unsafe)->assertUnprocessable()->assertJsonValidationErrors('basics.websites.1');
+        $extraName = array_replace($payload, ['basics' => ['websites' => [$links[0]], 'website_labels' => $labels]]);
+        $this->patchJson($update, $extraName)->assertUnprocessable()->assertJsonValidationErrors('basics.website_labels');
         $this->patch($update, $payload)->assertStatus(303);
-        $this->assertSame(7, $draft->fresh()->schema_version);
+        $this->assertSame(9, $draft->fresh()->schema_version);
         $this->assertSame($links, $draft->fresh()->content['basics']['websites']);
+        $this->assertSame($labels, $draft->fresh()->content['basics']['website_labels']);
         $this->get($shared)->assertDontSee($links[1]);
 
         $pdfText = implode("\n", $this->getJson(route('documents.health', [$draft, 'a4']))->assertOk()->json('text'));
-        foreach ($links as $url) {
-            $this->assertStringContainsString($url, $pdfText);
+        foreach ($labels as $label) {
+            $this->assertStringContainsString($label, $pdfText);
         }
         $this->post($publish, ['revision' => 2, 'contact_fields' => [], 'allow_pdf' => false])->assertStatus(303);
-        $this->get($shared)->assertDontSee($links[0])->assertDontSee($links[1]);
+        $this->get($shared)->assertDontSee($links[0])->assertDontSee($links[1])->assertDontSee('GitHub');
         $this->post($publish, ['revision' => 2, 'contact_fields' => ['website'], 'allow_pdf' => true])->assertStatus(303);
-        $this->get($shared)->assertSee('href="'.$links[0].'"', false)->assertSee('href="'.$links[1].'"', false);
+        $this->get($shared)->assertSee('href="'.$links[0].'">Portfolio</a>', false)->assertSee('href="'.$links[1].'">GitHub</a>', false);
 
         $this->post(route('documents.profile.save', $draft), [
             'revision' => 2, 'profile_revision' => 0, 'sections' => ['basics'],
         ])->assertStatus(303);
         $this->get($show)->assertInertia(fn (AssertableInertia $page) => $page
-            ->where('professionalProfile.sections.basics.data.websites', $links));
+            ->where('professionalProfile.sections.basics.data.websites', $links)
+            ->where('professionalProfile.sections.basics.data.website_labels', $labels));
         $this->post(route('documents.restore', [$draft, 1]), ['revision' => 2])->assertStatus(303);
         $this->get($show)->assertInertia(fn (AssertableInertia $page) => $page->where('basics.websites', [$links[0]]));
     }

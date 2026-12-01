@@ -9,7 +9,7 @@
                 @if ($basics['email']) <a href="mailto:{{ $basics['email'] }}">{{ $basics['email'] }}</a> @endif
                 @if ($phone) <a href="tel:{{ $phone }}">{{ $basics['phone'] }}</a>
                 @elseif ($basics['phone']) <span>{{ $basics['phone'] }}</span> @endif
-                @foreach ($websites as $website) <a href="{{ $website }}">{{ $website }}</a> @endforeach
+                @foreach ($websites as $index => $website) <a href="{{ $website }}">{{ $basics['website_labels'][$index] !== '' ? $basics['website_labels'][$index] : $website }}</a> @endforeach
             </p>
         </header>
     @elseif ($group === 'profile')
@@ -32,6 +32,7 @@
                 @endphp
                 <div class="role-opening">
                     <h3>{{ $role['title'] }} · {{ $role['company'] }}</h3>
+                    @if (!empty($role['company_address'])) <p class="period">{{ $role['company_address'] }}</p> @endif
                     @if ($period) <p class="period">{{ $period }}</p> @endif
                     @if ($bullets) <ul><li>{{ $bullets[0] }}</li></ul> @endif
                 </div>

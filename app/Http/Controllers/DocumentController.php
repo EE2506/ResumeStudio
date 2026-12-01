@@ -225,10 +225,12 @@ class DocumentController extends Controller
             'basics' => Document::contactDetails($content['basics'] ?? []),
             'websiteLimit' => Document::WEBSITE_LIMIT,
             'websiteLength' => Document::WEBSITE_LENGTH,
+            'websiteLabelLength' => Document::WEBSITE_LABEL_LENGTH,
             'summary' => $content['summary'] ?? '',
             'summaryHidden' => Document::summaryIsHidden($document->type, $content),
             'experience' => $content['experience'] ?? [],
             'experienceLimit' => Document::EXPERIENCE_LIMIT,
+            'companyAddressLength' => Document::COMPANY_ADDRESS_LENGTH,
             'skills' => implode("\n", $content['skills'] ?? []),
             'skillLimit' => Document::SKILL_LIMIT,
             'skillTextLimit' => Document::SKILL_TEXT_LIMIT,
@@ -275,7 +277,8 @@ class DocumentController extends Controller
             'summary' => $input['summary'] ?? '',
         ]);
         if (array_key_exists('websites', $input['basics']) || $content['basics']['websites'] !== []) {
-            $current->schema_version = max($current->schema_version, 7);
+            $named = array_filter($content['basics']['website_labels'], static fn (string $label): bool => $label !== '');
+            $current->schema_version = max($current->schema_version, $named === [] ? 7 : 9);
         }
         if ($current->type === 'resume' && isset($input['summary_hidden'])) {
             $content['summary_hidden'] = (bool) $input['summary_hidden'];
@@ -297,8 +300,9 @@ class DocumentController extends Controller
                 'end_date' => $role['current'] ? '' : ($role['end_date'] ?? ''),
                 'current' => (bool) $role['current'],
                 'achievements' => $role['achievements'] ?? '',
-            ] + (isset($role['hidden']) ? ['hidden' => (bool) $role['hidden']] : []), $input['experience']);
-            $current->schema_version = max($current->schema_version, 2);
+            ] + (isset($role['company_address']) ? ['company_address' => $role['company_address']] : [])
+                + (isset($role['hidden']) ? ['hidden' => (bool) $role['hidden']] : []), $input['experience']);
+            $current->schema_version = max($current->schema_version, array_column($content['experience'], 'company_address') === [] ? 2 : 8);
         }
 
         if (array_key_exists('skills', $input)) {
@@ -367,6 +371,7 @@ class DocumentController extends Controller
             $allowedBasics = array_fill_keys(['name', ...$contactFields], true);
             if (in_array('website', $contactFields, true)) {
                 $allowedBasics['websites'] = true;
+                $allowedBasics['website_labels'] = true;
             }
 
             // Copy the public document schema without the private draft title or editor identifiers.
@@ -376,7 +381,7 @@ class DocumentController extends Controller
                 'basics' => array_intersect_key(Document::contactDetails($content['basics'] ?? []), $allowedBasics),
                 'summary' => $content['summary'] ?? '',
                 'template' => Document::resolveTemplate($current->type, $current->resolvedCvVariant(), $content['template'] ?? null),
-                'experience' => array_map(static fn (array $role): array => array_intersect_key($role, array_fill_keys(['title', 'company', 'start_date', 'end_date', 'current', 'achievements'], true)), $visible($content['experience'] ?? [])),
+                'experience' => array_map(static fn (array $role): array => array_intersect_key($role, array_fill_keys(['title', 'company', 'company_address', 'start_date', 'end_date', 'current', 'achievements'], true)), $visible($content['experience'] ?? [])),
                 'skills' => $content['skills'] ?? [],
                 'custom_sections' => array_map(static fn (array $section): array => array_intersect_key($section, ['title' => true, 'body' => true]), $visible($content['custom_sections'] ?? [])),
             ];

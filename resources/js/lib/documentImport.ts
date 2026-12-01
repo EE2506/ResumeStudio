@@ -1,3 +1,6 @@
+import { parseWorkExperience } from '@/lib/workExperienceImport';
+import type { emptyImportedRole } from '@/lib/workExperienceImport';
+
 export const importLimits = {
     title: 120,
     summary: 2000,
@@ -22,15 +25,7 @@ export const contactFields = [
 ] as const;
 
 type ContactKey = (typeof contactFields)[number]['key'];
-type Role = {
-    id: string;
-    title: string;
-    company: string;
-    start_date: string | null;
-    end_date: string | null;
-    current: boolean;
-    achievements: string;
-};
+type Role = ReturnType<typeof emptyImportedRole>;
 type Section = { id: string; title: string; body: string };
 
 export function blankImport() {
@@ -42,6 +37,7 @@ export function blankImport() {
             phone: '',
             location: '',
             websites: [] as string[],
+            website_labels: [] as string[],
         },
         summary: '',
         experience: [] as Role[],
@@ -159,6 +155,10 @@ const headings: Record<string, string> = {
     'professional experience': 'Experience',
     'work experience': 'Experience',
     employment: 'Experience',
+    'employment history': 'Experience',
+    'work history': 'Experience',
+    'career history': 'Experience',
+    'relevant experience': 'Experience',
     skills: 'Skills',
     'technical skills': 'Skills',
     'additional skills': 'Skills',
@@ -184,7 +184,6 @@ const headings: Record<string, string> = {
 
 const noBullets = (line: string) =>
     line.replace(/^(?:[-*+•▪]|\d+[.)])\s+/u, '').trim();
-const roleHeading = /^([^#•*-][^·|]{0,118}?)\s+(?:·|\||at)\s+(.{1,120})$/i;
 
 const isRestricted = (title: string) =>
     title === 'Education' || title === 'References';
@@ -195,6 +194,8 @@ export function suggestImport(
     markdown: boolean,
     websiteLimit: number,
     websiteLength: number,
+    websiteLabelLength: number,
+    companyAddressLength: number,
 ) {
     const draft = blankImport();
     let limited = false;
@@ -215,14 +216,14 @@ export function suggestImport(
         const depth = marker?.[1].length ?? 0;
         const current = groups[groups.length - 1];
         if (
-            isRestricted(current.title) &&
+            (isRestricted(current.title) || current.title === 'Experience') &&
             current.depth &&
             depth > current.depth
         ) {
             current.lines.push(line);
             continue;
         }
-        const value = heading ?? trimmed;
+        const value = (heading ?? trimmed).replace(/^\*\*(.*?)\*\*$/, '$1');
         const key = value.toLowerCase().replace(/:$/, '');
         const standard = Object.hasOwn(headings, key)
             ? headings[key]
@@ -235,12 +236,6 @@ export function suggestImport(
             /^#\s/.test(trimmed)
         ) {
             groups[0].lines.push(heading);
-        } else if (
-            heading &&
-            groups.at(-1)?.title === 'Experience' &&
-            roleHeading.test(heading)
-        ) {
-            groups.at(-1)?.lines.push(heading);
         } else if (standard || heading) {
             groups.push({ title: standard ?? heading!, depth, lines: [] });
         } else {
@@ -267,6 +262,30 @@ export function suggestImport(
         ['location', /^(?:location|address)\s*:\s*(.+)$/i],
     ];
 
+    function addLink(link: string, name: string) {
+        const label = name.trim();
+        const index = draft.basics.websites.indexOf(link);
+        if (index >= 0) {
+            if (label && !draft.basics.website_labels[index]) {
+                draft.basics.website_labels[index] = limitedText(
+                    label,
+                    websiteLabelLength,
+                );
+            }
+        } else if (
+            link.length > websiteLength ||
+            draft.basics.websites.length >= websiteLimit
+        ) {
+            limited = true;
+        } else {
+            draft.basics.websites.push(link);
+            draft.basics.website_labels.push(
+                limitedText(label, websiteLabelLength),
+            );
+        }
+        return ' ';
+    }
+
     const remainingHeader: string[] = [];
     for (const group of groups.filter(
         ({ title }) => title === '' || title === 'Contact',
@@ -275,23 +294,20 @@ export function suggestImport(
             let line = noBullets(raw);
             if (!line) continue;
             line = line.replace(
-                /\[[^\]]*\]\((https?:\/\/[^\s()<>]+)\)/gi,
-                '$1',
+                /\[([^\]]*)\]\((https?:\/\/[^\s()<>]+)\)|(https?:\/\/[^\s<>()|]+)/gi,
+                (
+                    _,
+                    label: string | undefined,
+                    namedUrl: string | undefined,
+                    plainUrl: string | undefined,
+                ) =>
+                    namedUrl
+                        ? addLink(
+                              namedUrl,
+                              label === namedUrl ? '' : (label ?? ''),
+                          )
+                        : addLink((plainUrl ?? '').replace(/[.,;]+$/, ''), ''),
             );
-            line = line.replace(/https?:\/\/[^\s<>()|]+/gi, (match) => {
-                const link = match.replace(/[.,;]+$/, '');
-                if (!draft.basics.websites.includes(link)) {
-                    if (
-                        link.length > websiteLength ||
-                        draft.basics.websites.length >= websiteLimit
-                    ) {
-                        limited = true;
-                    } else {
-                        draft.basics.websites.push(link);
-                    }
-                }
-                return ' ';
-            });
             for (const [key, pattern] of contact) {
                 const match = line.match(pattern);
                 if (
@@ -346,36 +362,35 @@ export function suggestImport(
                 ),
             );
         } else if (title === 'Experience') {
-            let role: Role | undefined;
-            const notes: string[] = [];
-            for (const line of lines) {
-                const roleLine = line.trim().replace(/^#{3,6}\s+/, '');
-                const match = roleLine.match(roleHeading);
-                if (
-                    match &&
-                    draft.experience.length < importLimits.experience
-                ) {
-                    role = {
-                        id: crypto.randomUUID(),
-                        title: match[1].trim(),
-                        company: match[2].trim(),
-                        start_date: null,
-                        end_date: null,
-                        current: false,
-                        achievements: '',
-                    };
-                    draft.experience.push(role);
-                } else if (line.trim() && role && !match) {
-                    role.achievements = limitedText(
-                        [role.achievements, noBullets(line)]
+            const { roles, notes } = parseWorkExperience(lines);
+            for (const role of roles) {
+                if (draft.experience.length >= importLimits.experience) {
+                    limited = true;
+                    notes.push(
+                        [
+                            role.title,
+                            role.company,
+                            role.company_address,
+                            role.achievements,
+                        ]
                             .filter(Boolean)
                             .join('\n'),
-                        importLimits.body,
                     );
-                } else if (match || line.trim()) {
-                    role = undefined;
-                    notes.push(line);
+                    continue;
                 }
+                draft.experience.push({
+                    ...role,
+                    title: limitedText(role.title, importLimits.title),
+                    company: limitedText(role.company, importLimits.title),
+                    company_address: limitedText(
+                        role.company_address,
+                        companyAddressLength,
+                    ),
+                    achievements: limitedText(
+                        role.achievements,
+                        importLimits.body,
+                    ),
+                });
             }
             addSection('Experience notes', notes.join('\n'));
         } else {

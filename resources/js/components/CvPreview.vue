@@ -13,6 +13,7 @@ const props = defineProps<{
         id: string;
         title: string;
         company: string;
+        company_address: string;
         start_date: string;
         end_date: string;
         current: boolean;
@@ -148,6 +149,9 @@ const headingClass =
                 <h5 class="font-semibold">
                     {{ [role.title, role.company].filter(Boolean).join(' · ') }}
                 </h5>
+                <p v-if="role.company_address" class="text-xs text-[#465654]">
+                    {{ role.company_address }}
+                </p>
                 <p
                     v-if="role.start_date || role.end_date || role.current"
                     class="text-xs text-[#465654]"

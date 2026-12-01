@@ -34,7 +34,7 @@ class UpdateDocumentRequest extends FormRequest
         return [
             'template' => ['sometimes', 'required', Rule::in(array_keys(Document::templatesFor($type)))],
             'page_numbers' => ['sometimes', 'nullable', Rule::prohibitedIf($type !== 'cv'), 'boolean'],
-            'basics' => ['present', 'array:name,email,phone,location,website,websites'],
+            'basics' => ['present', 'array:name,email,phone,location,website,websites,website_labels'],
             'basics.name' => ['nullable', 'string', 'max:120'],
             'basics.email' => ['nullable', 'email', 'max:254'],
             'basics.phone' => ['nullable', 'string', 'max:40'],
@@ -42,13 +42,16 @@ class UpdateDocumentRequest extends FormRequest
             'basics.website' => ['nullable', 'url:http,https', 'max:'.Document::WEBSITE_LENGTH],
             'basics.websites' => ['sometimes', 'array', 'list', 'max:'.Document::WEBSITE_LIMIT],
             'basics.websites.*' => ['required', 'string', 'url:http,https', 'max:'.Document::WEBSITE_LENGTH, 'distinct:strict'],
+            'basics.website_labels' => ['sometimes', 'array', 'list', 'max:'.Document::WEBSITE_LIMIT],
+            'basics.website_labels.*' => ['nullable', 'string', 'max:'.Document::WEBSITE_LABEL_LENGTH],
             'summary' => ['present', 'nullable', 'string', 'max:2000'],
             'summary_hidden' => ['sometimes', 'boolean'],
             'experience' => ['sometimes', 'array', 'list', 'max:'.Document::EXPERIENCE_LIMIT],
-            'experience.*' => ['required', 'array:id,title,company,start_date,end_date,current,achievements,hidden'],
+            'experience.*' => ['required', 'array:id,title,company,company_address,start_date,end_date,current,achievements,hidden'],
             'experience.*.id' => ['required', 'uuid', 'distinct:ignore_case'],
             'experience.*.title' => ['required', 'string', 'max:120'],
             'experience.*.company' => ['required', 'string', 'max:120'],
+            'experience.*.company_address' => ['nullable', 'string', 'max:'.Document::COMPANY_ADDRESS_LENGTH],
             'experience.*.start_date' => ['nullable', 'date_format:Y-m'],
             'experience.*.end_date' => ['nullable', 'date_format:Y-m'],
             'experience.*.current' => ['required', 'boolean'],
@@ -81,6 +84,9 @@ class UpdateDocumentRequest extends FormRequest
             }
 
             $input = $validator->validated();
+            if (count($input['basics']['website_labels'] ?? []) > count($input['basics']['websites'] ?? [])) {
+                $validator->errors()->add('basics.website_labels', 'Each link name must have a corresponding website URL.');
+            }
             if (isset($input['cv']) && $type !== 'cv') {
                 $validator->errors()->add('cv', 'These sections are available only for CVs.');
             }

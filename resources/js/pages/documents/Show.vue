@@ -48,12 +48,14 @@ type Contact = {
     phone: string;
     location: string;
     websites: string[];
+    website_labels: string[];
 };
 
 type WorkExperience = {
     id: string;
     title: string;
     company: string;
+    company_address?: string;
     start_date: string;
     end_date: string;
     current: boolean;
@@ -83,10 +85,12 @@ const props = defineProps<{
     basics: Contact;
     websiteLimit: number;
     websiteLength: number;
+    websiteLabelLength: number;
     summary: string;
     summaryHidden: boolean;
     experience: WorkExperience[];
     experienceLimit: number;
+    companyAddressLength: number;
     skills: string;
     skillLimit: number;
     skillTextLimit: number;
@@ -147,13 +151,23 @@ const fields = [
 const roleFields = [
     { key: 'title', label: 'Job title', type: 'text', required: true },
     { key: 'company', label: 'Company', type: 'text', required: true },
+    {
+        key: 'company_address',
+        label: 'Company address (optional)',
+        type: 'text',
+        required: false,
+    },
     { key: 'start_date', label: 'Start month', type: 'month', required: false },
     { key: 'end_date', label: 'End month', type: 'month', required: false },
 ] as const;
 
 function savedDraft() {
     return {
-        basics: { ...props.basics, websites: [...props.basics.websites] },
+        basics: {
+            ...props.basics,
+            websites: [...props.basics.websites],
+            website_labels: [...props.basics.website_labels],
+        },
         summary: props.summary,
         summary_hidden: props.summaryHidden,
         page_numbers: props.pageNumbers,
@@ -239,18 +253,26 @@ const contactDetails = computed(() => [
         .filter(Boolean)
         .map((text) => ({ text, url: '' })),
     ...form.basics.websites
-        .map((link) => link.trim())
-        .filter((link) => /^https?:\/\/[^\s]+$/i.test(link))
-        .map((link) => ({ text: link, url: link })),
+        .map((link, index) => {
+            const url = link.trim();
+            return {
+                text: form.basics.website_labels[index]?.trim() || url,
+                url,
+            };
+        })
+        .filter(({ url }) => /^https?:\/\/[^\s]+$/i.test(url)),
 ]);
 
-function updateWebsites(links: string[]) {
+function updateWebsites(links: string[], labels: string[]) {
     form.basics.websites = links;
+    form.basics.website_labels = labels;
     form.clearErrors(
         'basics.websites',
+        'basics.website_labels',
         ...Object.keys(form.errors).filter(
-            (key): key is `basics.websites.${number}` =>
-                key.startsWith('basics.websites.'),
+            (key): key is `basics.${'websites' | 'website_labels'}.${number}` =>
+                key.startsWith('basics.websites.') ||
+                key.startsWith('basics.website_labels.'),
         ),
     );
 }
@@ -303,6 +325,7 @@ const previewExperience = computed(() =>
             ...role,
             title: role.title.trim(),
             company: role.company.trim(),
+            company_address: role.company_address?.trim() ?? '',
             period: [
                 formatMonth(role.start_date),
                 role.current ? 'Present' : formatMonth(role.end_date),
@@ -328,6 +351,7 @@ async function addRole(source?: WorkExperience) {
     form.experience.push({
         title: '',
         company: '',
+        company_address: '',
         start_date: '',
         end_date: '',
         current: false,
@@ -399,21 +423,35 @@ const importChoices = computed(() => {
                 });
             }
             const missing =
-                data.websites?.filter(
-                    (url) => !form.basics.websites.includes(url),
-                ) ?? [];
+                data.websites
+                    ?.map((url, index) => ({
+                        url,
+                        label: data.website_labels?.[index] ?? '',
+                    }))
+                    .filter(({ url }) => !form.basics.websites.includes(url)) ??
+                [];
             if (missing.length) {
                 const available =
                     props.websiteLimit - form.basics.websites.length;
                 add(
                     'websites',
-                    `Website links: ${missing.slice(0, Math.max(1, available)).join(', ')}`,
+                    `Website links: ${missing
+                        .slice(0, Math.max(1, available))
+                        .map(({ label, url }) => label || url)
+                        .join(', ')}`,
                     hiddenConflict || available <= 0,
                     () => {
-                        form.basics.websites = [
-                            ...form.basics.websites,
-                            ...missing.slice(0, available),
-                        ];
+                        const selected = missing.slice(0, available);
+                        updateWebsites(
+                            [
+                                ...form.basics.websites,
+                                ...selected.map(({ url }) => url),
+                            ],
+                            [
+                                ...form.basics.website_labels,
+                                ...selected.map(({ label }) => label),
+                            ],
+                        );
                         if (source.hidden && layout) layout.hidden = true;
                     },
                 );
@@ -573,9 +611,13 @@ onMounted(async () => {
                 await recoveryCipher.open(raw),
             ) as DraftData & { basics: { website?: string } };
             const { website, ...basics } = pending.basics;
+            const websites = basics.websites ?? (website ? [website] : []);
             pending.basics = {
                 ...basics,
-                websites: basics.websites ?? (website ? [website] : []),
+                websites,
+                website_labels: websites.map(
+                    (_, index) => basics.website_labels?.[index] ?? '',
+                ),
             };
             recovery.value = pending;
         }
@@ -1309,17 +1351,28 @@ onUnmounted(() => {
                         />
                     </div>
                     <WebsiteLinksField
-                        :model-value="form.basics.websites"
+                        :links="form.basics.websites"
+                        :labels="form.basics.website_labels"
                         :limit="websiteLimit"
                         :maxlength="websiteLength"
+                        :label-length="websiteLabelLength"
                         :error="form.errors['basics.websites']"
+                        :label-error="form.errors['basics.website_labels']"
+                        :label-errors="
+                            form.basics.websites.map(
+                                (_, index) =>
+                                    form.errors[
+                                        `basics.website_labels.${index}`
+                                    ],
+                            )
+                        "
                         :link-errors="
                             form.basics.websites.map(
                                 (_, index) =>
                                     form.errors[`basics.websites.${index}`],
                             )
                         "
-                        @update:model-value="updateWebsites"
+                        @change="updateWebsites"
                     />
                 </fieldset>
                 <div class="grid gap-2 px-5 py-5 sm:px-6">
@@ -1462,7 +1515,9 @@ onUnmounted(() => {
                                 v-for="field in roleFields"
                                 :key="field.key"
                                 class="grid min-w-0 gap-1.5"
-                                :class="field.required ? 'sm:col-span-2' : ''"
+                                :class="
+                                    field.type === 'text' ? 'sm:col-span-2' : ''
+                                "
                             >
                                 <Label
                                     :for="`experience-${role.id}-${field.key}`"
@@ -1475,7 +1530,11 @@ onUnmounted(() => {
                                     :name="`experience[${index}][${field.key}]`"
                                     :required="field.required"
                                     :maxlength="
-                                        field.required ? 120 : undefined
+                                        field.key === 'company_address'
+                                            ? companyAddressLength
+                                            : field.required
+                                              ? 120
+                                              : undefined
                                     "
                                     :placeholder="
                                         field.type === 'month'
@@ -2043,6 +2102,12 @@ onUnmounted(() => {
                                                     {{ role.period }}
                                                 </p>
                                             </div>
+                                            <p
+                                                v-if="role.company_address"
+                                                class="text-xs text-[#465654]"
+                                            >
+                                                {{ role.company_address }}
+                                            </p>
                                             <ul
                                                 v-if="role.bullets.length"
                                                 class="list-disc space-y-1 pl-5"

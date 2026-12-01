@@ -45,6 +45,8 @@ class Document extends Model
 
     public const int EXPERIENCE_LIMIT = 20;
 
+    public const int COMPANY_ADDRESS_LENGTH = 255;
+
     public const int SKILL_LIMIT = 40;
 
     public const int SKILL_LENGTH = 80;
@@ -54,6 +56,8 @@ class Document extends Model
     public const int WEBSITE_LIMIT = 10;
 
     public const int WEBSITE_LENGTH = 255;
+
+    public const int WEBSITE_LABEL_LENGTH = 80;
 
     public const int CUSTOM_SECTION_LIMIT = 10;
 
@@ -86,22 +90,25 @@ class Document extends Model
         return $type === 'cv' ? ($variant === 'academic' ? 'academic-cv' : 'professional-cv') : self::DEFAULT_TEMPLATE;
     }
 
-    public const array EMPTY_BASICS = ['name' => '', 'email' => '', 'phone' => '', 'location' => '', 'websites' => []];
+    public const array EMPTY_BASICS = ['name' => '', 'email' => '', 'phone' => '', 'location' => '', 'websites' => [], 'website_labels' => []];
 
     public const array SHARE_CONTACT_FIELDS = ['email', 'phone', 'location', 'website'];
 
     /**
      * @param  array<string, mixed>  $basics
-     * @return array{name: string, email: string, phone: string, location: string, websites: list<string>}
+     * @return array{name: string, email: string, phone: string, location: string, websites: list<string>, website_labels: list<string>}
      */
     public static function contactDetails(array $basics): array
     {
         // Old drafts, snapshots, and profiles have one scalar link.
         $websites = $basics['websites'] ?? [$basics['website'] ?? ''];
+        $labels = is_array($basics['website_labels'] ?? null) ? $basics['website_labels'] : [];
         $links = [];
-        foreach (is_array($websites) ? $websites : [] as $website) {
-            if (is_string($website) && trim($website) !== '') {
+        $names = [];
+        foreach (is_array($websites) ? $websites : [] as $index => $website) {
+            if (is_string($website) && trim($website) !== '' && ! in_array(trim($website), $links, true)) {
                 $links[] = trim($website);
+                $names[] = is_string($labels[$index] ?? null) ? trim($labels[$index]) : '';
             }
         }
 
@@ -110,7 +117,8 @@ class Document extends Model
             'email' => (string) ($basics['email'] ?? ''),
             'phone' => (string) ($basics['phone'] ?? ''),
             'location' => (string) ($basics['location'] ?? ''),
-            'websites' => array_values(array_unique($links)),
+            'websites' => $links,
+            'website_labels' => $names,
         ];
     }
 

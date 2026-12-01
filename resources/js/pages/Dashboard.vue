@@ -54,6 +54,8 @@ defineProps<{
     documentLimit: number | null;
     websiteLimit: number;
     websiteLength: number;
+    websiteLabelLength: number;
+    companyAddressLength: number;
     savedDocumentCount: number | null;
     documentView: 'active' | 'archive' | 'trash';
     documentStatus?: string;
@@ -367,6 +369,8 @@ const links = [
                         ref="import-dialog"
                         :website-limit="websiteLimit"
                         :website-length="websiteLength"
+                        :website-label-length="websiteLabelLength"
+                        :company-address-length="companyAddressLength"
                     />
                 </section>
                 <section

@@ -24,17 +24,24 @@ class DocumentImportTest extends TestCase
         $this->assertSame($owner->id, $draft->user_id);
         $this->assertSame('academic', $draft->cv_variant);
         $this->assertSame(1, $draft->revision);
-        $this->assertSame(7, $draft->schema_version);
+        $this->assertSame(8, $draft->schema_version);
         $this->assertSame('Fictional imported name', $draft->content['basics']['name']);
         $this->assertSame($payload['basics']['websites'], $draft->content['basics']['websites']);
         $this->assertSame(['Research', 'Writing'], $draft->content['skills']);
         $this->assertSame('Analyst', $draft->content['experience'][0]['title']);
+        $this->assertSame('Unit 3, Fictional Building', $draft->content['experience'][0]['company_address']);
         $this->assertSame('Projects', $draft->content['custom_sections'][0]['title']);
         $this->assertStringNotContainsString('Fictional imported name', $draft->getRawOriginal('content'));
         $this->assertDatabaseEmpty('document_shares');
         $this->assertDatabaseHas('audit_logs', ['event' => 'document.imported', 'target_id' => $draft->id]);
         $this->assertNull(DB::table('document_versions')->where('document_id', $draft->id)->first());
         $this->actingAs(User::factory()->create())->get(route('documents.show', $draft))->assertNotFound();
+        $this->actingAs($owner)->post(route('documents.publish', $draft), [
+            'revision' => 1, 'contact_fields' => [], 'allow_pdf' => false,
+        ])->assertStatus(303);
+        $snapshot = DB::table('document_shares')->sole();
+        $this->get(route('shares.show', decrypt($snapshot->encrypted_token, false)))->assertOk()
+            ->assertSee('Unit 3, Fictional Building');
     }
 
     public function test_invalid_content_and_the_normal_quota_leave_no_partial_draft(): void
@@ -54,6 +61,10 @@ class DocumentImportTest extends TestCase
         $invalid['custom_sections'][0]['title'] = 'Education';
         $this->postJson(route('documents.import-content'), $invalid)->assertUnprocessable()
             ->assertJsonValidationErrors('custom_sections.0.title');
+        $invalid = $payload;
+        $invalid['experience'][0]['company_address'] = str_repeat('x', Document::COMPANY_ADDRESS_LENGTH + 1);
+        $this->postJson(route('documents.import-content'), $invalid)->assertUnprocessable()
+            ->assertJsonValidationErrors('experience.0.company_address');
         $this->assertDatabaseCount('documents', 0);
 
         foreach (range(1, Document::NORMAL_LIMIT) as $number) {
@@ -80,6 +91,7 @@ class DocumentImportTest extends TestCase
             'skills' => "Research\nWriting",
             'experience' => [[
                 'id' => (string) Str::uuid(), 'title' => 'Analyst', 'company' => 'Example Studio',
+                'company_address' => 'Unit 3, Fictional Building',
                 'current' => false, 'achievements' => 'Worked with fictional data.',
             ]],
             'custom_sections' => [['id' => (string) Str::uuid(), 'title' => 'Projects', 'body' => 'Example project.']],

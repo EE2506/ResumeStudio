@@ -12,11 +12,17 @@ import {
     readImportFile,
     suggestImport,
 } from '@/lib/documentImport';
+import { emptyImportedRole } from '@/lib/workExperienceImport';
 import { importContent } from '@/routes/documents';
 import { cvVariantLabels } from '@/types/cv';
 import type { CvVariant } from '@/types/cv';
 
-const props = defineProps<{ websiteLimit: number; websiteLength: number }>();
+const props = defineProps<{
+    websiteLimit: number;
+    websiteLength: number;
+    websiteLabelLength: number;
+    companyAddressLength: number;
+}>();
 const id = useId();
 const dialog = useTemplateRef<HTMLDialogElement>('import-dialog');
 const reviewHeading = useTemplateRef<HTMLHeadingElement>('review-heading');
@@ -71,9 +77,16 @@ async function read(file: File) {
             markdown,
             props.websiteLimit,
             props.websiteLength,
+            props.websiteLabelLength,
+            props.companyAddressLength,
         );
         Object.assign(form, draft);
         notes.value = [];
+        if (draft.experience.some((role) => !role.company)) {
+            notes.value.push(
+                'Some roles had no clear company. Add a company or remove the role before saving.',
+            );
+        }
         if (restrictedSections)
             notes.value.push(
                 'Education and references are shown only in Extracted text and are skipped by the importer.',
@@ -135,13 +148,28 @@ function submit() {
     });
 }
 
-function updateWebsites(links: string[]) {
+async function addWorkRole(sectionIndex?: number) {
+    if (form.experience.length >= importLimits.experience) return;
+    const role = emptyImportedRole();
+    if (sectionIndex !== undefined) {
+        const [section] = form.custom_sections.splice(sectionIndex, 1);
+        role.achievements = section.body;
+    }
+    form.experience.push(role);
+    await nextTick();
+    document.getElementById(`${id}-role-${role.id}`)?.focus();
+}
+
+function updateWebsites(links: string[], labels: string[]) {
     form.basics.websites = links;
+    form.basics.website_labels = labels;
     form.clearErrors(
         'basics.websites',
+        'basics.website_labels',
         ...Object.keys(form.errors).filter(
-            (key): key is `basics.websites.${number}` =>
-                key.startsWith('basics.websites.'),
+            (key): key is `basics.${'websites' | 'website_labels'}.${number}` =>
+                key.startsWith('basics.websites.') ||
+                key.startsWith('basics.website_labels.'),
         ),
     );
 }
@@ -311,17 +339,26 @@ defineExpose({ open });
                     />
                 </label>
                 <WebsiteLinksField
-                    :model-value="form.basics.websites"
+                    :links="form.basics.websites"
+                    :labels="form.basics.website_labels"
                     :limit="websiteLimit"
                     :maxlength="websiteLength"
+                    :label-length="websiteLabelLength"
                     :error="form.errors['basics.websites']"
+                    :label-error="form.errors['basics.website_labels']"
+                    :label-errors="
+                        form.basics.websites.map(
+                            (_, index) =>
+                                form.errors[`basics.website_labels.${index}`],
+                        )
+                    "
                     :link-errors="
                         form.basics.websites.map(
                             (_, index) =>
                                 form.errors[`basics.websites.${index}`],
                         )
                     "
-                    @update:model-value="updateWebsites"
+                    @change="updateWebsites"
                 />
             </fieldset>
 
@@ -347,11 +384,7 @@ defineExpose({ open });
                 />
             </label>
 
-            <fieldset
-                v-if="form.experience.length"
-                class="space-y-3"
-                :disabled="form.processing"
-            >
+            <fieldset class="space-y-3" :disabled="form.processing">
                 <legend class="mb-2 font-semibold">Work experience</legend>
                 <div
                     v-for="(role, index) in form.experience"
@@ -361,6 +394,7 @@ defineExpose({ open });
                     <label class="grid gap-1 text-sm">
                         Job title
                         <Input
+                            :id="`${id}-role-${role.id}`"
                             v-model="role.title"
                             name="job_title"
                             required
@@ -375,6 +409,44 @@ defineExpose({ open });
                             required
                             maxlength="120"
                         />
+                    </label>
+                    <label class="grid gap-1 text-sm sm:col-span-2">
+                        Company address (optional)
+                        <Input
+                            v-model="role.company_address"
+                            name="company_address"
+                            :maxlength="companyAddressLength"
+                        />
+                    </label>
+                    <label class="grid gap-1 text-sm">
+                        Start month
+                        <input
+                            v-model="role.start_date"
+                            type="month"
+                            name="start_date"
+                            class="min-h-11 min-w-0 rounded-md border border-input bg-card px-3"
+                        />
+                    </label>
+                    <label class="grid gap-1 text-sm">
+                        End month
+                        <input
+                            v-model="role.end_date"
+                            type="month"
+                            name="end_date"
+                            :disabled="role.current"
+                            class="min-h-11 min-w-0 rounded-md border border-input bg-card px-3"
+                        />
+                    </label>
+                    <label
+                        class="flex min-h-11 items-center gap-2 text-sm sm:col-span-2"
+                    >
+                        <input
+                            v-model="role.current"
+                            type="checkbox"
+                            name="current"
+                            class="size-4 accent-teal-700"
+                        />
+                        Current role
                     </label>
                     <label class="grid gap-1 text-sm sm:col-span-2">
                         Achievements
@@ -394,6 +466,15 @@ defineExpose({ open });
                         >Remove role</Button
                     >
                 </div>
+                <Button
+                    type="button"
+                    variant="outline"
+                    :disabled="
+                        form.experience.length >= importLimits.experience
+                    "
+                    @click="addWorkRole()"
+                    >Add work role</Button
+                >
             </fieldset>
 
             <fieldset
@@ -426,13 +507,26 @@ defineExpose({ open });
                             class="rounded-md border border-input bg-card p-2"
                         />
                     </label>
-                    <Button
-                        type="button"
-                        variant="outline"
-                        class="justify-self-start"
-                        @click="form.custom_sections.splice(index, 1)"
-                        >Remove section</Button
-                    >
+                    <div class="flex flex-wrap gap-2">
+                        <Button
+                            v-if="section.title === 'Experience notes'"
+                            type="button"
+                            variant="outline"
+                            :disabled="
+                                form.experience.length >=
+                                importLimits.experience
+                            "
+                            @click="addWorkRole(index)"
+                            >Move to work experience</Button
+                        >
+                        <Button
+                            type="button"
+                            variant="outline"
+                            class="justify-self-start"
+                            @click="form.custom_sections.splice(index, 1)"
+                            >Remove section</Button
+                        >
+                    </div>
                 </div>
             </fieldset>
 
