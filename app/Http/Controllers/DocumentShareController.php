@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Document;
 use App\Support\ResumePdf;
+use App\Support\WorkspaceAvailability;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 
@@ -44,9 +45,11 @@ class DocumentShareController extends Controller
     /** @return array{snapshot: string, allow_pdf: bool} */
     private function findShare(string $token): array
     {
-        abort_unless(app()->environment('local', 'testing'), 404);
+        abort_unless(WorkspaceAvailability::enabled(), 404);
         $share = DB::table('document_shares')
             ->join('documents', 'documents.id', '=', 'document_shares.document_id')
+            ->join('users', 'users.id', '=', 'documents.user_id')
+            ->whereNull('users.suspended_at')
             ->whereNull('documents.deleted_at')
             ->where('token_hash', hash('sha256', $token))->first(['snapshot', 'allow_pdf']);
         abort_if($share === null, 404);

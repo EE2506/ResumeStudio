@@ -1,5 +1,6 @@
 <?php
 
+use App\Support\WorkspaceAvailability;
 use Laravel\Fortify\Features;
 
 return [
@@ -168,7 +169,11 @@ return [
 
     'features' => [
         /* @chisel-registration */
-        ...(in_array(env('APP_ENV', 'production'), ['local', 'testing'], true) ? [Features::registration()] : []),
+        ...(WorkspaceAvailability::allows(
+            (string) env('APP_ENV', 'production'),
+            (bool) env('RESUME_STUDIO_STAGING_ENABLED', false),
+            (bool) env('APP_DEBUG', false),
+        ) ? [Features::registration()] : []),
         /* @end-chisel-registration */
         Features::resetPasswords(),
         /* @chisel-email-verification */

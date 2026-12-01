@@ -1,10 +1,13 @@
 <?php
 
+use App\Http\Controllers\DeveloperController;
 use App\Http\Controllers\DocumentController;
 use App\Http\Controllers\DocumentShareController;
 use App\Http\Controllers\EmailVerificationCodeController;
 use App\Http\Controllers\GoogleAuthController;
 use App\Models\Document;
+use App\Support\DeveloperAccess;
+use App\Support\WorkspaceAvailability;
 use Illuminate\Auth\Middleware\RequirePassword;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -19,6 +22,7 @@ Route::get('/', function (Request $request) {
 
     return Inertia::render('Welcome', [
         'canRegister' => Features::enabled(Features::registration()),
+        'templates' => Document::TEMPLATES + Document::CV_TEMPLATES,
     ]);
 })->name('home');
 
@@ -78,8 +82,17 @@ Route::middleware(['auth', 'verified'])->group(function () {
             'documentLimit' => $plan === 'Normal' ? Document::NORMAL_LIMIT : null,
             'documentStatus' => $request->session()->get('documentStatus'),
             'recoveryDays' => Document::RECOVERY_DAYS,
+            'developerMode' => WorkspaceAvailability::enabled() && DeveloperAccess::hasSession($user, $request) ? $request->session()->get(DeveloperAccess::MODE_SESSION, 'developer') : null,
+            'developerEnrollment' => WorkspaceAvailability::enabled() && DeveloperAccess::isOwner($user) && ! DeveloperAccess::hasSession($user, $request),
         ]);
     })->middleware('cache.headers:private;no_store')->name('dashboard');
+
+    Route::prefix('dev')->name('developer.')->middleware('cache.headers:private;no_store')->group(function () {
+        Route::get('/', [DeveloperController::class, 'show'])->name('show');
+        Route::patch('mode', [DeveloperController::class, 'mode'])->name('mode');
+        Route::patch('users/{member}/membership', [DeveloperController::class, 'membership'])->name('membership');
+        Route::patch('users/{member}/account', [DeveloperController::class, 'account'])->name('account');
+    });
 
     Route::post('documents', [DocumentController::class, 'store'])->name('documents.store');
     Route::get('documents/{document}', [DocumentController::class, 'show'])

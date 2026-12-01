@@ -16,6 +16,8 @@ import { useMediaQuery, useStorage } from '@vueuse/core';
 import { computed, nextTick, ref, useTemplateRef } from 'vue';
 import AppLogo from '@/components/AppLogo.vue';
 import DocumentDraftDialog from '@/components/DocumentDraftDialog.vue';
+import DeveloperModeSelect from '@/components/DeveloperModeSelect.vue';
+import type { DeveloperMode } from '@/components/DeveloperModeSelect.vue';
 import InputError from '@/components/InputError.vue';
 import UserMenuContent from '@/components/UserMenuContent.vue';
 import { Button } from '@/components/ui/button';
@@ -27,6 +29,7 @@ import {
 import { useAppearance } from '@/composables/useAppearance';
 import { getInitials } from '@/composables/useInitials';
 import { dashboard } from '@/routes';
+import { show as developerConsole } from '@/routes/developer';
 import { lifecycle, show } from '@/routes/documents';
 import { edit as editProfile } from '@/routes/profile';
 import { edit as editSecurity } from '@/routes/security';
@@ -51,6 +54,8 @@ defineProps<{
     documentView: 'active' | 'archive' | 'trash';
     documentStatus?: string;
     recoveryDays: number;
+    developerMode: DeveloperMode | null;
+    developerEnrollment: boolean;
     documents: {
         data: Draft[];
         total: number;
@@ -320,6 +325,27 @@ const links = [
                         </Button>
                     </div>
                     <DocumentDraftDialog ref="draft-dialog" />
+                </section>
+                <section
+                    v-if="developerMode || developerEnrollment"
+                    aria-label="Developer workspace"
+                    class="flex flex-wrap items-center gap-3 rounded-lg border bg-card p-4"
+                >
+                    <template v-if="developerMode">
+                        <Link
+                            v-if="developerMode === 'developer'"
+                            :href="developerConsole()"
+                            class="text-sm font-medium underline"
+                            >Developer Console</Link
+                        >
+                        <DeveloperModeSelect :mode="developerMode" />
+                    </template>
+                    <p v-else class="text-sm">
+                        To activate Developer access, enroll an authenticator in
+                        <Link :href="editSecurity()" class="underline"
+                            >Security settings</Link
+                        >, then sign out and sign back in using it.
+                    </p>
                 </section>
 
                 <section v-if="documents" aria-labelledby="recent-documents">

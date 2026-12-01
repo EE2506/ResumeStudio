@@ -18,6 +18,7 @@ class ResetUserPassword implements ResetsUserPasswords
      */
     public function reset(User $user, array $input): void
     {
+        abort_if($user->role === 'developer', 403);
         Validator::make($input, [
             'password' => $this->passwordRules(),
         ])->validate();

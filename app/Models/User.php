@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\DeveloperAccess;
 use App\Support\EmailVerificationCodes;
 use Database\Factories\UserFactory;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
@@ -11,6 +12,7 @@ use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
+use Illuminate\Http\Request;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -28,6 +30,7 @@ use Laravel\Fortify\TwoFactorAuthenticatable;
  * @property string|null $two_factor_secret
  * @property string|null $two_factor_recovery_codes
  * @property Carbon|null $two_factor_confirmed_at
+ * @property Carbon|null $suspended_at
  * @property string|null $remember_token
  * @property string|null $google_subject_hash
  * @property Carbon|null $created_at
@@ -71,7 +74,14 @@ class User extends Authenticatable implements MustVerifyEmail, PasskeyUser
     /** @return 'Normal'|'Plus' */
     public function membershipPlan(): string
     {
-        return DB::table('user_memberships')->where('user_id', $this->id)->value('plan') === 'plus'
+        if ($this->role === 'developer') {
+            $request = app(Request::class);
+
+            return DeveloperAccess::hasSession($this, $request) && $request->session()->get(DeveloperAccess::MODE_SESSION) !== 'normal' ? 'Plus' : 'Normal';
+        }
+
+        return DB::table('user_memberships')->where('user_id', $this->id)->where('plan', 'plus')
+            ->where(fn ($query) => $query->whereNull('expires_at')->orWhere('expires_at', '>', now()))->exists()
             ? 'Plus'
             : 'Normal';
     }
@@ -85,6 +95,7 @@ class User extends Authenticatable implements MustVerifyEmail, PasskeyUser
     {
         return [
             'email_verified_at' => 'datetime',
+            'suspended_at' => 'datetime',
             'password' => 'hashed',
             /* @chisel-2fa */
             'two_factor_confirmed_at' => 'datetime',

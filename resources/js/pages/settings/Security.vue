@@ -121,6 +121,8 @@ defineOptions({
         :canManageTwoFactor="canManageTwoFactor"
         :requiresConfirmation="requiresConfirmation"
         :twoFactorEnabled="twoFactorEnabled"
+        :two-factor-required="twoFactorRequired"
+        :show-recovery-codes="showRecoveryCodes"
     />
     <!-- @end-chisel-2fa -->
 

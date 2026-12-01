@@ -13,12 +13,16 @@ export type Props = {
     canManageTwoFactor?: boolean;
     requiresConfirmation?: boolean;
     twoFactorEnabled?: boolean;
+    twoFactorRequired?: boolean;
+    showRecoveryCodes?: boolean;
 };
 
 withDefaults(defineProps<Props>(), {
     canManageTwoFactor: false,
     requiresConfirmation: false,
     twoFactorEnabled: false,
+    twoFactorRequired: false,
+    showRecoveryCodes: true,
 });
 
 const { hasSetupData, clearTwoFactorAuthData } = useTwoFactorAuth();
@@ -69,7 +73,7 @@ onUnmounted(() => clearTwoFactorAuthData());
                 your phone.
             </p>
 
-            <div class="relative inline">
+            <div v-if="!twoFactorRequired" class="relative inline">
                 <Form v-bind="disable.form()" #default="{ processing }">
                     <Button
                         variant="destructive"
@@ -81,7 +85,11 @@ onUnmounted(() => clearTwoFactorAuthData());
                 </Form>
             </div>
 
-            <TwoFactorRecoveryCodes />
+            <TwoFactorRecoveryCodes v-if="showRecoveryCodes" />
+            <p v-else class="text-sm text-muted-foreground">
+                Sign out and sign in with your authenticator to activate
+                Developer access and view your recovery codes.
+            </p>
         </div>
 
         <TwoFactorSetupModal

@@ -4,13 +4,17 @@ namespace App\Policies;
 
 use App\Models\Document;
 use App\Models\User;
+use App\Support\DeveloperAccess;
+use App\Support\WorkspaceAvailability;
 use Illuminate\Auth\Access\Response;
+use Illuminate\Http\Request;
 
 class DocumentPolicy
 {
     public function create(User $user): Response
     {
-        return app()->environment('local', 'testing') && $user->role === 'member' && $user->hasVerifiedEmail()
+        return WorkspaceAvailability::enabled() && $user->suspended_at === null && $user->hasVerifiedEmail()
+            && ($user->role === 'member' || DeveloperAccess::hasSession($user, app(Request::class)))
             ? Response::allow()
             : Response::denyAsNotFound();
     }

@@ -29,6 +29,10 @@ class RegistrationPolicies
     /** @param array<string, mixed> $input */
     public function createAccount(array $input, ?string $googleHash = null, bool $verified = false): User
     {
+        if (DeveloperAccess::isReservedEmail($input['email'])) {
+            throw ValidationException::withMessages(['email' => 'Registration is unavailable for this email.']);
+        }
+
         return DB::transaction(function () use ($input, $googleHash, $verified): User {
             $versions = $this->current(lock: true);
             foreach ($versions as $slug => $version) {

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Head, router, useForm } from '@inertiajs/vue3';
-import { ArrowLeft, Download, Lock, Plus, Trash2 } from '@lucide/vue';
+import { Download, LayoutDashboard, Lock, Plus, Trash2 } from '@lucide/vue';
 import {
     computed,
     defineAsyncComponent,
@@ -729,7 +729,7 @@ function scheduleSave() {
     }
 }
 
-function goBack() {
+function openDashboard() {
     if (form.processing) {
         return;
     }
@@ -823,12 +823,14 @@ onUnmounted(() => {
         >
             <button
                 type="button"
-                aria-label="Back to overview"
+                aria-label="Dashboard"
+                title="Dashboard"
                 :disabled="form.processing"
-                class="grid size-11 shrink-0 place-items-center rounded-md text-accent-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
-                @click="goBack"
+                class="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-2 rounded-md border px-2 text-sm font-medium hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring sm:px-3"
+                @click="openDashboard"
             >
-                <ArrowLeft class="size-4" aria-hidden="true" />
+                <LayoutDashboard class="size-4" aria-hidden="true" />
+                <span class="hidden sm:inline">Dashboard</span>
             </button>
             <div class="min-w-0 flex-1">
                 <h1
