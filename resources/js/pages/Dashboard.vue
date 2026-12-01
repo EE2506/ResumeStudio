@@ -5,12 +5,15 @@ import {
     FileText,
     Home,
     Moon,
+    PanelLeftClose,
+    PanelLeftOpen,
     Plus,
     Settings,
     ShieldCheck,
     Sun,
 } from '@lucide/vue';
-import { nextTick, ref, useTemplateRef } from 'vue';
+import { useMediaQuery, useStorage } from '@vueuse/core';
+import { computed, nextTick, ref, useTemplateRef } from 'vue';
 import AppLogo from '@/components/AppLogo.vue';
 import DocumentDraftDialog from '@/components/DocumentDraftDialog.vue';
 import InputError from '@/components/InputError.vue';
@@ -105,6 +108,16 @@ function confirmTrash(draft: Draft) {
 }
 
 const { resolvedAppearance, updateAppearance } = useAppearance();
+const wideWorkspace = useMediaQuery('(min-width: 1024px)');
+const sidebarPreference = useStorage<'auto' | 'collapsed' | 'expanded'>(
+    'resume-studio:sidebar',
+    'auto',
+);
+const sidebarCollapsed = computed(() =>
+    sidebarPreference.value === 'auto'
+        ? !wideWorkspace.value
+        : sidebarPreference.value === 'collapsed',
+);
 const links = [
     { label: 'Overview', href: dashboard(), icon: Home },
     { label: 'Settings', href: editProfile(), icon: Settings },
@@ -116,21 +129,62 @@ const links = [
     <Head title="Dashboard" />
 
     <div
-        class="studio-theme grid min-h-dvh grid-cols-[3.625rem_minmax(0,1fr)] bg-background text-foreground lg:grid-cols-[15.375rem_minmax(0,1fr)]"
+        class="studio-theme grid min-h-dvh bg-background text-foreground"
+        :class="
+            sidebarCollapsed
+                ? 'grid-cols-[3.625rem_minmax(0,1fr)]'
+                : 'grid-cols-[3.625rem_minmax(0,1fr)] lg:grid-cols-[15.375rem_minmax(0,1fr)]'
+        "
     >
         <aside
-            class="sticky top-0 flex h-dvh flex-col items-center gap-7 border-r bg-card px-1.5 py-3 lg:items-stretch lg:px-4 lg:py-4"
+            class="sticky top-0 z-20 flex h-dvh flex-col gap-4 overflow-x-hidden overflow-y-auto border-r bg-card px-1.5 py-3 lg:py-4"
+            :class="
+                sidebarCollapsed
+                    ? 'w-[3.625rem]'
+                    : 'w-[15.375rem] shadow-sm lg:shadow-none'
+            "
             aria-label="Workspace sidebar"
         >
             <Link
                 :href="dashboard()"
                 aria-label="Resume Studio overview"
-                class="flex min-h-11 items-center justify-center rounded-md focus-visible:outline-2 focus-visible:outline-ring lg:justify-start lg:px-2"
+                class="flex h-11 shrink-0 items-center rounded-md pl-1.5 focus-visible:outline-2 focus-visible:outline-ring"
             >
-                <AppLogo compact-on-mobile />
+                <AppLogo :compact="sidebarCollapsed" />
             </Link>
 
-            <nav aria-label="Workspace" class="grid w-full gap-1">
+            <button
+                type="button"
+                aria-controls="workspace-navigation"
+                :aria-expanded="!sidebarCollapsed"
+                :aria-label="
+                    sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'
+                "
+                :title="
+                    sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'
+                "
+                class="flex h-11 w-full shrink-0 items-center gap-3 rounded-md pl-3 text-sm font-medium hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+                @click="
+                    sidebarPreference = sidebarCollapsed
+                        ? 'expanded'
+                        : 'collapsed'
+                "
+            >
+                <component
+                    :is="sidebarCollapsed ? PanelLeftOpen : PanelLeftClose"
+                    class="size-[18px] shrink-0"
+                    aria-hidden="true"
+                />
+                <span v-if="!sidebarCollapsed" class="truncate"
+                    >Collapse sidebar</span
+                >
+            </button>
+
+            <nav
+                id="workspace-navigation"
+                aria-label="Workspace"
+                class="grid w-full shrink-0 gap-1"
+            >
                 <Link
                     v-for="item in links"
                     :key="item.label"
@@ -139,14 +193,16 @@ const links = [
                         item.label === 'Overview' ? 'page' : undefined
                     "
                     :title="item.label"
-                    class="flex min-h-11 items-center justify-center gap-3 rounded-md text-sm font-medium hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring aria-[current=page]:bg-accent aria-[current=page]:text-accent-foreground lg:justify-start lg:px-3"
+                    class="flex h-11 items-center gap-3 rounded-md pl-3 text-sm font-medium hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring aria-[current=page]:bg-accent aria-[current=page]:text-accent-foreground"
                 >
                     <component
                         :is="item.icon"
                         class="size-[18px] shrink-0"
                         aria-hidden="true"
                     />
-                    <span class="sr-only lg:not-sr-only">{{ item.label }}</span>
+                    <span :class="sidebarCollapsed ? 'sr-only' : 'truncate'">{{
+                        item.label
+                    }}</span>
                 </Link>
             </nav>
 
@@ -157,7 +213,7 @@ const links = [
                         ? 'Switch to light mode'
                         : 'Switch to dark mode'
                 "
-                class="mt-auto flex min-h-11 w-full items-center justify-center gap-3 rounded-md text-sm font-medium hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring lg:justify-start lg:px-3"
+                class="mt-auto flex h-11 w-full shrink-0 items-center gap-3 rounded-md pl-3 text-sm font-medium hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
                 @click="
                     updateAppearance(
                         resolvedAppearance === 'dark' ? 'light' : 'dark',
@@ -166,10 +222,10 @@ const links = [
             >
                 <component
                     :is="resolvedAppearance === 'dark' ? Sun : Moon"
-                    class="size-[18px]"
+                    class="size-[18px] shrink-0"
                     aria-hidden="true"
                 />
-                <span class="hidden lg:inline">{{
+                <span v-if="!sidebarCollapsed" class="truncate">{{
                     resolvedAppearance === 'dark' ? 'Light mode' : 'Dark mode'
                 }}</span>
             </button>

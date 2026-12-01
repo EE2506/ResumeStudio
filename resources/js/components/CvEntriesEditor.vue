@@ -1,34 +1,51 @@
 <script setup lang="ts">
-import { nextTick } from 'vue';
+import { computed, nextTick } from 'vue';
 import CvFields from '@/components/CvFields.vue';
 import InputError from '@/components/InputError.vue';
 import { Button } from '@/components/ui/button';
-import { cvEntrySections } from '@/types/cv';
+import { cvEntries, cvHeading } from '@/types/cv';
 import type {
     CvDraft,
     CvEntry,
+    CvGroups,
     CvFields as CvFieldDefinitions,
 } from '@/types/cv';
 
 const props = defineProps<{
     draft: CvDraft;
     fields: CvFieldDefinitions;
+    groups: CvGroups;
     errors: Partial<Record<string, string>>;
     limit: number;
     disabled: boolean;
 }>();
 
-type EntrySection = (typeof cvEntrySections)[number]['key'];
+const sections = computed(() =>
+    props.draft.layout.flatMap((section) => {
+        const item = props.groups[section.key]?.[1];
+        return item
+            ? [
+                  {
+                      ...section,
+                      item,
+                      heading: cvHeading(section.key),
+                      entries: cvEntries(props.draft, section.key),
+                  },
+              ]
+            : [];
+    }),
+);
 
-async function add(section: EntrySection, heading: string) {
-    const entries = props.draft[section];
+async function add(section: string, heading: string, duplicate?: CvEntry) {
+    const entries = cvEntries(props.draft, section);
     const index = entries.length;
     entries.push({
         ...Object.fromEntries(
             Object.keys(props.fields[section]).map((key) => [key, '']),
         ),
+        ...duplicate,
         id: window.crypto.randomUUID(),
-        hidden: false,
+        hidden: duplicate?.hidden ?? false,
     });
     await nextTick();
     document.getElementById(`cv.${section}.${index}.${heading}`)?.focus();
@@ -46,7 +63,7 @@ function move(entries: CvEntry[], index: number, offset: number) {
 
 <template>
     <section
-        v-for="section in cvEntrySections"
+        v-for="section in sections"
         :key="section.key"
         :aria-labelledby="`cv-${section.key}`"
         class="space-y-4 border-t px-5 py-5 sm:px-6"
@@ -59,26 +76,23 @@ function move(entries: CvEntry[], index: number, offset: number) {
                 type="button"
                 variant="outline"
                 size="sm"
-                :disabled="disabled || draft[section.key].length >= limit"
+                :disabled="disabled || section.entries.length >= limit"
                 @click="add(section.key, section.heading)"
                 >Add {{ section.item }}</Button
             >
         </div>
-        <p
-            v-if="!draft[section.key].length"
-            class="text-sm text-muted-foreground"
-        >
+        <p v-if="!section.entries.length" class="text-sm text-muted-foreground">
             No entries yet.
         </p>
         <p
-            v-else-if="draft[section.key].length >= limit"
+            v-else-if="section.entries.length >= limit"
             class="text-sm text-muted-foreground"
         >
             You can add up to {{ limit }} entries.
         </p>
         <InputError role="alert" :message="errors[`cv.${section.key}`]" />
         <fieldset
-            v-for="(entry, index) in draft[section.key]"
+            v-for="(entry, index) in section.entries"
             :key="entry.id"
             :disabled="disabled"
             class="min-w-0 space-y-4 rounded-lg border px-4 pt-2 pb-4"
@@ -104,22 +118,30 @@ function move(entries: CvEntry[], index: number, offset: number) {
                     size="sm"
                     variant="outline"
                     :disabled="index === 0"
-                    @click="move(draft[section.key], index, -1)"
+                    @click="move(section.entries, index, -1)"
                     >Move up</Button
                 >
                 <Button
                     type="button"
                     size="sm"
                     variant="outline"
-                    :disabled="index === draft[section.key].length - 1"
-                    @click="move(draft[section.key], index, 1)"
+                    :disabled="index === section.entries.length - 1"
+                    @click="move(section.entries, index, 1)"
                     >Move down</Button
                 >
                 <Button
                     type="button"
                     size="sm"
+                    variant="outline"
+                    :disabled="section.entries.length >= limit"
+                    @click="add(section.key, section.heading, entry)"
+                    >Duplicate</Button
+                >
+                <Button
+                    type="button"
+                    size="sm"
                     variant="ghost"
-                    @click="draft[section.key].splice(index, 1)"
+                    @click="section.entries.splice(index, 1)"
                     >Remove</Button
                 >
             </div>

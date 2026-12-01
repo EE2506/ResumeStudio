@@ -6,8 +6,11 @@ use App\Http\Requests\UpdateDocumentRequest;
 use App\Models\Document;
 use App\Models\User;
 use App\Support\CvSections;
+use App\Support\DocumentHealth;
+use App\Support\ProfessionalProfile;
 use App\Support\ResumePdf;
 use Illuminate\Encryption\Encrypter;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
@@ -137,23 +140,53 @@ class DocumentController extends Controller
         return to_route('dashboard', $view === 'active' ? [] : ['view' => $view], 303)->with('documentStatus', $message);
     }
 
+    public function saveProfile(Request $request, Document $document): RedirectResponse
+    {
+        Gate::authorize('view', $document);
+        $groups = array_keys(CvSections::groups());
+        if ($document->type === 'resume') {
+            $groups = ['basics', 'profile', 'experience', 'skills', 'custom_sections'];
+        }
+        $input = $request->validate([
+            'revision' => ['required', 'integer', 'min:0'],
+            'profile_revision' => ['required', 'integer', 'min:0'],
+            'sections' => ['required', 'array', 'list', 'max:'.count($groups)],
+            'sections.*' => ['required', 'distinct', Rule::in($groups)],
+        ]);
+
+        DB::transaction(function () use ($document, $input): void {
+            User::query()->whereKey($document->user_id)->lockForUpdate()->firstOrFail();
+            $source = $this->lockRevision($document, (int) $input['revision']);
+            ProfessionalProfile::fromDocument($source, $input['sections'], (int) $input['profile_revision']);
+            $this->recordEvent($source, 'professional_profile.updated');
+        }, attempts: 3);
+
+        return to_route('documents.show', $document, status: 303);
+    }
+
     public function show(Request $request, Document $document): Response
     {
         Gate::authorize('view', $document);
         Inertia::encryptHistory();
         $content = $document->content ?? [];
         $share = DB::table('document_shares')->where('document_id', $document->id)->first();
+        $variant = $document->resolvedCvVariant();
+        $cv = $variant === null ? null : CvSections::draft($content['cv'] ?? []);
+        if ($cv !== null) {
+            $cv['layout'] = CvSections::layout($cv, $variant);
+        }
 
         return Inertia::render('documents/Show', [
             'id' => $document->id,
             'title' => $document->title,
             'type' => $document->type,
-            'cvVariant' => $document->resolvedCvVariant(),
+            'cvVariant' => $variant,
             'hasSavedContent' => $document->getRawOriginal('content') !== null,
             'revision' => $document->revision,
             'recoveryKey' => hash_hmac('sha256', "resume-editor-recovery:{$document->id}:".$request->session()->getId(), app(Encrypter::class)->getKey()),
-            'template' => $content['template'] ?? Document::DEFAULT_TEMPLATE,
-            'templates' => Document::TEMPLATES,
+            'template' => Document::resolveTemplate($document->type, $variant, $content['template'] ?? null),
+            'templates' => Document::templatesFor($document->type),
+            'pageNumbers' => $variant === null ? null : (bool) ($content['page_numbers'] ?? false),
             'basics' => array_replace(Document::EMPTY_BASICS, $content['basics'] ?? []),
             'summary' => $content['summary'] ?? '',
             'summaryHidden' => Document::summaryIsHidden($document->type, $content),
@@ -164,8 +197,12 @@ class DocumentController extends Controller
             'skillTextLimit' => Document::SKILL_TEXT_LIMIT,
             'customSections' => $content['custom_sections'] ?? [],
             'customSectionLimit' => Document::CUSTOM_SECTION_LIMIT,
-            'cv' => $document->type === 'cv' ? CvSections::draft($content['cv'] ?? []) : null,
-            'cvFields' => $document->type === 'cv' ? CvSections::FIELDS : null,
+            'cv' => $cv,
+            'cvFields' => $variant === null ? null : CvSections::fields(),
+            'cvGroups' => $variant === null ? null : CvSections::groups(),
+            'retainedHidden' => array_values(array_filter(['basics', 'experience', 'skills', 'custom_sections'],
+                static fn (string $key): bool => CvSections::isHidden($content['cv'] ?? [], $key))),
+            'professionalProfile' => ProfessionalProfile::forOwner($document->user_id),
             'cvEntryLimit' => CvSections::ENTRY_LIMIT,
             'versions' => DB::table('document_versions')->where('document_id', $document->id)
                 ->orderByDesc('revision')->limit(20)->get(['revision', 'saved_at']),
@@ -197,6 +234,9 @@ class DocumentController extends Controller
                 $content['template'] = $input['template'];
                 $current->schema_version = max($current->schema_version, 4);
             }
+            if ($current->type === 'cv' && isset($input['page_numbers'])) {
+                $content['page_numbers'] = (bool) $input['page_numbers'];
+            }
 
             if (array_key_exists('experience', $input)) {
                 $content['experience'] = array_map(static fn (array $role): array => [
@@ -207,7 +247,7 @@ class DocumentController extends Controller
                     'end_date' => $role['current'] ? '' : ($role['end_date'] ?? ''),
                     'current' => (bool) $role['current'],
                     'achievements' => $role['achievements'] ?? '',
-                ], $input['experience']);
+                ] + (isset($role['hidden']) ? ['hidden' => (bool) $role['hidden']] : []), $input['experience']);
                 $current->schema_version = max($current->schema_version, 2);
             }
 
@@ -221,13 +261,14 @@ class DocumentController extends Controller
                     'id' => strtolower($section['id']),
                     'title' => $section['title'],
                     'body' => $section['body'] ?? '',
-                ], $input['custom_sections']);
+                ] + (isset($section['hidden']) ? ['hidden' => (bool) $section['hidden']] : []), $input['custom_sections']);
                 $current->schema_version = max($current->schema_version, 3);
             }
 
             if (isset($input['cv'])) {
                 $content['cv'] = CvSections::draft(array_replace($content['cv'] ?? [], $input['cv']));
-                $current->schema_version = max($current->schema_version, 5);
+                $legacyFields = ['profile', 'projects', 'certifications'];
+                $current->schema_version = max($current->schema_version, array_diff(array_keys($input['cv']), $legacyFields) ? 6 : 5);
             }
 
             $current->content = $content;
@@ -280,17 +321,32 @@ class DocumentController extends Controller
             $allowedBasics = array_fill_keys(['name', ...$contactFields], true);
 
             // Copy the public document schema without the private draft title or editor identifiers.
+            $visible = static fn (array $entries): array => array_values(array_filter($entries, static fn (array $entry): bool => ! ($entry['hidden'] ?? false)));
             $snapshot = [
                 'type' => $current->type,
                 'basics' => array_intersect_key($content['basics'] ?? [], $allowedBasics),
                 'summary' => $content['summary'] ?? '',
-                'template' => $content['template'] ?? Document::DEFAULT_TEMPLATE,
-                'experience' => array_map(static fn (array $role): array => array_intersect_key($role, array_fill_keys(['title', 'company', 'start_date', 'end_date', 'current', 'achievements'], true)), $content['experience'] ?? []),
+                'template' => Document::resolveTemplate($current->type, $current->resolvedCvVariant(), $content['template'] ?? null),
+                'experience' => array_map(static fn (array $role): array => array_intersect_key($role, array_fill_keys(['title', 'company', 'start_date', 'end_date', 'current', 'achievements'], true)), $visible($content['experience'] ?? [])),
                 'skills' => $content['skills'] ?? [],
-                'custom_sections' => array_map(static fn (array $section): array => array_intersect_key($section, ['title' => true, 'body' => true]), $content['custom_sections'] ?? []),
+                'custom_sections' => array_map(static fn (array $section): array => array_intersect_key($section, ['title' => true, 'body' => true]), $visible($content['custom_sections'] ?? [])),
             ];
+            $cv = $content['cv'] ?? [];
             if ($current->type === 'cv') {
-                $snapshot['cv'] = CvSections::visible($content['cv'] ?? [], public: true);
+                $snapshot['cv_variant'] = $current->resolvedCvVariant();
+                $snapshot['page_numbers'] = (bool) ($content['page_numbers'] ?? false);
+                $snapshot['cv'] = CvSections::visible($cv, public: true);
+                if (isset($cv['layout'])) {
+                    $snapshot['cv']['layout'] = array_map(
+                        static fn (array $section): array => $section['hidden'] ? array_replace($section, ['title' => CvSections::groups(true)[$section['key']][0]]) : $section,
+                        CvSections::layout($cv, $current->resolvedCvVariant(), public: true),
+                    );
+                }
+            }
+            foreach (['basics', 'experience', 'skills', 'custom_sections'] as $section) {
+                if (CvSections::isHidden($cv, $section)) {
+                    unset($snapshot[$section]);
+                }
             }
             if (Document::summaryIsHidden($current->type, $content)) {
                 unset($snapshot['summary']);
@@ -325,6 +381,19 @@ class DocumentController extends Controller
         }, attempts: 3);
 
         return to_route('documents.show', $document, status: 303);
+    }
+
+    public function health(Document $document, string $paper, DocumentHealth $checker): JsonResponse
+    {
+        Gate::authorize('view', $document);
+        abort_if($document->getRawOriginal('content') === null, 409, 'Save your draft before running the check.');
+
+        $snapshot = DB::table('document_shares')->where('document_id', $document->id)->value('snapshot');
+        $public = is_string($snapshot) ? Document::decryptRevision($snapshot) : [];
+
+        return response()->json($checker->check($document, $paper, $public), headers: [
+            'Cache-Control' => 'private, no-store',
+        ]);
     }
 
     public function pdf(Document $document, string $paper, ResumePdf $renderer): \Illuminate\Http\Response

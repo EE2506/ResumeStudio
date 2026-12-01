@@ -118,4 +118,26 @@ class DocumentConversionTest extends TestCase
         $this->assertSame($payload['summary'], $snapshot['summary']);
         $this->assertArrayNotHasKey('cv', $snapshot);
     }
+
+    public function test_cv_templates_default_by_variant_and_switch_without_losing_saved_content(): void
+    {
+        $owner = User::factory()->create();
+        $professional = $owner->documents()->create(['type' => 'cv', 'title' => 'Synthetic professional CV']);
+        $academic = $owner->documents()->create(['type' => 'cv', 'title' => 'Synthetic academic CV', 'cv_variant' => 'academic']);
+        $resume = $owner->documents()->create(['type' => 'resume', 'title' => 'Synthetic résumé']);
+        $this->actingAs($owner);
+        $this->get(route('documents.show', $professional))->assertInertia(fn (AssertableInertia $page) => $page
+            ->where('template', 'professional-cv')->has('templates.academic-cv')->where('pageNumbers', false));
+        $this->get(route('documents.show', $academic))->assertInertia(fn (AssertableInertia $page) => $page->where('template', 'academic-cv'));
+        $input = ['basics' => ['name' => 'Fictional Name'], 'summary' => 'Fictional profile', 'revision' => 0];
+        $this->patchJson(route('documents.update', $resume), $input + ['template' => 'academic-cv', 'page_numbers' => true])
+            ->assertUnprocessable()->assertJsonValidationErrors(['template', 'page_numbers']);
+        $this->patch(route('documents.update', $academic), $input + ['template' => 'academic-cv', 'page_numbers' => true])->assertStatus(303);
+        $this->patch(route('documents.update', $academic), ['revision' => 1, 'template' => 'professional-cv'] + $input)->assertStatus(303);
+        $this->get(route('documents.show', $academic))->assertInertia(fn (AssertableInertia $page) => $page
+            ->where('template', 'professional-cv')->where('pageNumbers', true)->where('summary', 'Fictional profile'));
+        $this->actingAs(User::factory()->create())->get(route('documents.pdf', [$academic, 'a4']))->assertNotFound();
+        $this->actingAs($owner)->get(route('documents.pdf', [$academic, 'a4']))->assertOk()
+            ->assertHeader('Content-Type', 'application/pdf')->assertHeader('Cache-Control', 'no-store, private');
+    }
 }

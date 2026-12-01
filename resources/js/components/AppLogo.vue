@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import AppLogoIcon from '@/components/AppLogoIcon.vue';
 
-defineProps<{ compactOnMobile?: boolean }>();
+defineProps<{ compactOnMobile?: boolean; compact?: boolean }>();
 </script>
 
 <template>
@@ -12,6 +12,7 @@ defineProps<{ compactOnMobile?: boolean }>();
             <AppLogoIcon class="size-4" />
         </span>
         <span
+            v-if="!compact"
             class="truncate text-base tracking-tight"
             :class="{ 'hidden lg:inline': compactOnMobile }"
         >

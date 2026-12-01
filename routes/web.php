@@ -86,12 +86,15 @@ Route::middleware(['auth', 'verified'])->group(function () {
         ->middleware('cache.headers:private;no_store')->name('documents.show');
     Route::patch('documents/{document}', [DocumentController::class, 'update'])->name('documents.update');
     Route::post('documents/{document}/convert', [DocumentController::class, 'convert'])->name('documents.convert');
+    Route::post('documents/{document}/professional-profile', [DocumentController::class, 'saveProfile'])->name('documents.profile.save');
     Route::patch('documents/{document}/lifecycle', [DocumentController::class, 'lifecycle'])
         ->withTrashed()->name('documents.lifecycle');
     Route::post('documents/{document}/versions/{version}/restore', [DocumentController::class, 'restore'])
         ->whereNumber('version')->name('documents.restore');
     Route::get('documents/{document}/pdf/{paper}', [DocumentController::class, 'pdf'])
         ->whereIn('paper', ['a4', 'letter'])->middleware('throttle:10,1')->name('documents.pdf');
+    Route::get('documents/{document}/health/{paper}', [DocumentController::class, 'health'])
+        ->whereIn('paper', ['a4', 'letter'])->middleware('throttle:10,1,document-health')->name('documents.health');
     Route::post('documents/{document}/share', [DocumentController::class, 'publish'])
         ->middleware('throttle:12,1,share-write')->name('documents.publish');
     Route::delete('documents/{document}/share', [DocumentController::class, 'unpublish'])->name('documents.unpublish');

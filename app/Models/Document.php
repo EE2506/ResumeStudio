@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\CvSections;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Casts\Attribute;
@@ -61,6 +62,26 @@ class Document extends Model
         'portfolio-grid' => 'Portfolio Grid',
     ];
 
+    public const array CV_TEMPLATES = [
+        'professional-cv' => 'Professional CV',
+        'academic-cv' => 'Academic CV',
+    ];
+
+    /** @return array<string, string> */
+    public static function templatesFor(string $type): array
+    {
+        return $type === 'cv' ? self::CV_TEMPLATES + self::TEMPLATES : self::TEMPLATES;
+    }
+
+    public static function resolveTemplate(string $type, ?string $variant, ?string $template): string
+    {
+        if ($template !== null && isset(self::templatesFor($type)[$template])) {
+            return $template;
+        }
+
+        return $type === 'cv' ? ($variant === 'academic' ? 'academic-cv' : 'professional-cv') : self::DEFAULT_TEMPLATE;
+    }
+
     public const array EMPTY_BASICS = ['name' => '', 'email' => '', 'phone' => '', 'location' => '', 'website' => ''];
 
     public const array SHARE_CONTACT_FIELDS = ['email', 'phone', 'location', 'website'];
@@ -73,7 +94,7 @@ class Document extends Model
     /** @param array<string, mixed> $content */
     public static function summaryIsHidden(string $type, array $content): bool
     {
-        $profileHidden = (bool) ($content['cv']['profile']['hidden'] ?? false);
+        $profileHidden = ($content['cv']['profile']['hidden'] ?? false) || CvSections::isHidden($content['cv'] ?? [], 'profile');
 
         return $type === 'cv' ? $profileHidden : (bool) ($content['summary_hidden'] ?? $profileHidden);
     }

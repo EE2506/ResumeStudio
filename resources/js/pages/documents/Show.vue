@@ -3,6 +3,7 @@ import { Head, router, useForm } from '@inertiajs/vue3';
 import { ArrowLeft, Download, Lock, Plus, Trash2 } from '@lucide/vue';
 import {
     computed,
+    defineAsyncComponent,
     nextTick,
     onMounted,
     onUnmounted,
@@ -12,9 +13,13 @@ import {
 } from 'vue';
 import CvEntriesEditor from '@/components/CvEntriesEditor.vue';
 import CvFields from '@/components/CvFields.vue';
+import CvLayoutEditor from '@/components/CvLayoutEditor.vue';
 import CvPreview from '@/components/CvPreview.vue';
 import DocumentDraftDialog from '@/components/DocumentDraftDialog.vue';
+import DocumentHealthDialog from '@/components/DocumentHealthDialog.vue';
 import InputError from '@/components/InputError.vue';
+import ProfessionalProfileDialog from '@/components/ProfessionalProfileDialog.vue';
+import type { ProfileChoice } from '@/components/ProfessionalProfileDialog.vue';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -28,10 +33,11 @@ import {
     unpublish,
     update,
 } from '@/routes/documents';
-import { cvVariantLabels } from '@/types/cv';
+import { cvEntries, cvHeading, cvVariantLabels } from '@/types/cv';
 import type {
     CvDraft,
     CvFields as CvFieldDefinitions,
+    CvGroups,
     CvVariant,
 } from '@/types/cv';
 
@@ -51,9 +57,15 @@ type WorkExperience = {
     end_date: string;
     current: boolean;
     achievements: string;
+    hidden?: boolean;
 };
 
-type CustomSection = { id: string; title: string; body: string };
+type CustomSection = {
+    id: string;
+    title: string;
+    body: string;
+    hidden?: boolean;
+};
 type ShareContact = 'location' | 'email' | 'phone' | 'website';
 
 const props = defineProps<{
@@ -61,6 +73,7 @@ const props = defineProps<{
     title: string;
     type: 'resume' | 'cv';
     cvVariant: CvVariant | null;
+    pageNumbers: boolean | null;
     hasSavedContent: boolean;
     revision: number;
     recoveryKey: string;
@@ -78,6 +91,12 @@ const props = defineProps<{
     customSectionLimit: number;
     cv: CvDraft | null;
     cvFields: CvFieldDefinitions | null;
+    cvGroups: CvGroups | null;
+    retainedHidden: string[];
+    professionalProfile: {
+        revision: number;
+        sections: Record<string, { hidden: boolean; data: unknown }>;
+    };
     cvEntryLimit: number;
     versions: { revision: number; saved_at: string }[];
     share: {
@@ -141,6 +160,7 @@ function savedDraft() {
         basics: { ...props.basics },
         summary: props.summary,
         summary_hidden: props.summaryHidden,
+        page_numbers: props.pageNumbers,
         revision: props.revision,
         template: props.template,
         experience: props.experience.map((role) => ({ ...role })),
@@ -148,15 +168,7 @@ function savedDraft() {
         custom_sections: props.customSections.map((section) => ({
             ...section,
         })),
-        cv: props.cv
-            ? {
-                  profile: { ...props.cv.profile },
-                  projects: props.cv.projects.map((entry) => ({ ...entry })),
-                  certifications: props.cv.certifications.map((entry) => ({
-                      ...entry,
-                  })),
-              }
-            : null,
+        cv: props.cv ? (JSON.parse(JSON.stringify(props.cv)) as CvDraft) : null,
     };
 }
 
@@ -187,6 +199,8 @@ const exportDialog = useTemplateRef<HTMLDialogElement>('export-dialog');
 const versionDialog = useTemplateRef<HTMLDialogElement>('version-dialog');
 const shareDialog = useTemplateRef<HTMLDialogElement>('share-dialog');
 const conversionDialog = useTemplateRef('conversion-dialog');
+const healthDialog = useTemplateRef('document-health-dialog');
+const professionalProfileDialog = useTemplateRef('professional-profile-dialog');
 const conversionKind = computed(() => (props.type === 'cv' ? 'resume' : 'cv'));
 const shareInput = useTemplateRef<HTMLInputElement>('share-input');
 const shareMessage = ref('');
@@ -212,6 +226,10 @@ const shareUrl = computed(() =>
         : '',
 );
 const paper = ref<'a4' | 'letter'>('a4');
+const showSavedPages = ref(false);
+const CvPagePreview = defineAsyncComponent(
+    () => import('@/components/CvPagePreview.vue'),
+);
 const selectedVersion = ref<number | null>(null);
 const savedTimeFormat = new Intl.DateTimeFormat('en-PH', {
     dateStyle: 'medium',
@@ -226,7 +244,7 @@ const contactDetails = computed(() =>
 );
 
 const previewSkills = computed(() =>
-    form.skills
+    (!form.cv && props.retainedHidden.includes('skills') ? '' : form.skills)
         .split(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/)
         .map((line) => line.trim())
         .filter(Boolean),
@@ -242,8 +260,12 @@ const railSkills = computed(() => {
     });
 });
 const previewSections = computed(() =>
-    form.custom_sections.filter(
-        (section) => section.title.trim() || section.body.trim(),
+    (!form.cv && props.retainedHidden.includes('custom_sections')
+        ? []
+        : form.custom_sections
+    ).filter(
+        (section) =>
+            !section.hidden && (section.title.trim() || section.body.trim()),
     ),
 );
 
@@ -260,7 +282,11 @@ function formatMonth(month: string) {
 }
 
 const previewExperience = computed(() =>
-    form.experience
+    (!form.cv && props.retainedHidden.includes('experience')
+        ? []
+        : form.experience
+    )
+        .filter((role) => !role.hidden)
         .map((role) => ({
             ...role,
             title: role.title.trim(),
@@ -285,19 +311,201 @@ const previewExperience = computed(() =>
         ),
 );
 
-async function addRole() {
+async function addRole(source?: WorkExperience) {
     const id = window.crypto.randomUUID();
     form.experience.push({
-        id,
         title: '',
         company: '',
         start_date: '',
         end_date: '',
         current: false,
         achievements: '',
+        ...source,
+        id,
     });
     await nextTick();
     document.getElementById(`experience-${id}-title`)?.focus();
+}
+
+const sharedProfileGroups = {
+    basics: ['Personal Information', ''],
+    profile: ['Professional Profile', ''],
+    experience: ['Experience', ''],
+    skills: ['Skills', ''],
+    custom_sections: ['Custom Sections', ''],
+} satisfies CvGroups;
+const profileSections = computed(() =>
+    Object.entries(props.cvGroups ?? sharedProfileGroups).map(
+        ([id, [label]]) => ({
+            id,
+            label,
+            saved: Object.hasOwn(props.professionalProfile.sections, id),
+        }),
+    ),
+);
+
+type ImportChoice = ProfileChoice & { apply: () => void };
+
+const importChoices = computed(() => {
+    const choices: ImportChoice[] = [];
+    for (const { id, label: section } of profileSections.value) {
+        const source = props.professionalProfile.sections[id];
+        if (!source) continue;
+        const add = (
+            key: string,
+            label: string,
+            blocked: boolean,
+            apply: () => void,
+        ) => {
+            choices.push({
+                id: `${id}:${key}`,
+                section,
+                label,
+                blocked,
+                apply,
+            });
+        };
+        if (id === 'basics') {
+            const data = source.data as Partial<Contact>;
+            for (const { key, label } of fields) {
+                const value = data[key];
+                if (!value) continue;
+                const layout = form.cv?.layout.find((item) => item.key === id);
+                const blocked =
+                    Boolean(form.basics[key].trim()) ||
+                    (source.hidden &&
+                        !layout?.hidden &&
+                        Object.values(form.basics).some(Boolean)) ||
+                    (source.hidden && !layout);
+                add(key, `${label}: ${value}`, blocked, () => {
+                    form.basics[key] = value;
+                    if (source.hidden && layout) layout.hidden = true;
+                });
+            }
+        } else if (id === 'profile') {
+            const data = source.data as Record<string, string | boolean>;
+            const current = form.cv?.profile;
+            const layout = form.cv?.layout.find(
+                (item) => item.key === 'profile',
+            );
+            const occupied = Boolean(
+                form.summary.trim() ||
+                (current &&
+                    Object.entries(current).some(
+                        ([key, value]) => key !== 'hidden' && value,
+                    )),
+            );
+            const effectiveHidden = current
+                ? current.hidden || layout?.hidden
+                : form.summary_hidden;
+            const preserveVisibility =
+                source.hidden && occupied && !effectiveHidden;
+            if (typeof data.summary === 'string' && data.summary.trim()) {
+                const value = data.summary;
+                add(
+                    'summary',
+                    value,
+                    Boolean(form.summary.trim()) || preserveVisibility,
+                    () => {
+                        form.summary = value;
+                        if (source.hidden) {
+                            if (current) current.hidden = true;
+                            else form.summary_hidden = true;
+                        }
+                    },
+                );
+            }
+            if (current && props.cvFields) {
+                for (const [key, field] of Object.entries(
+                    props.cvFields.profile,
+                )) {
+                    const value = data[key];
+                    if (typeof value !== 'string' || !value.trim()) continue;
+                    add(
+                        key,
+                        `${field.label}: ${value}`,
+                        Boolean(current[key]) || preserveVisibility,
+                        () => {
+                            current[key] = value;
+                            if (source.hidden) current.hidden = true;
+                        },
+                    );
+                }
+            }
+        } else if (id === 'skills') {
+            const current = form.skills
+                .split(/\r?\n/)
+                .map((line) => line.trim())
+                .filter(Boolean);
+            const layout = form.cv?.layout.find(
+                (item) => item.key === 'skills',
+            );
+            let slots = props.skillLimit - current.length;
+            for (const skill of new Set(source.data as string[])) {
+                const blocked =
+                    current.includes(skill) ||
+                    slots <= 0 ||
+                    (source.hidden &&
+                        (!layout || (current.length > 0 && !layout.hidden)));
+                if (!blocked) slots--;
+                add(skill, skill, blocked, () => {
+                    form.skills = [form.skills.trim(), skill]
+                        .filter(Boolean)
+                        .join('\n');
+                    if (source.hidden && layout) layout.hidden = true;
+                });
+            }
+        } else {
+            const append = <T extends { id: string; hidden?: boolean }>(
+                entries: T[],
+                candidates: T[],
+                limit: number,
+                title: (entry: T) => string,
+            ) => {
+                let slots = limit - entries.length;
+                for (const entry of candidates) {
+                    const blocked =
+                        entries.some((existing) => existing.id === entry.id) ||
+                        slots <= 0;
+                    if (!blocked) slots--;
+                    add(entry.id, title(entry), blocked, () =>
+                        entries.push({
+                            ...entry,
+                            hidden: source.hidden || Boolean(entry.hidden),
+                        }),
+                    );
+                }
+            };
+            if (id === 'experience')
+                append(
+                    form.experience,
+                    source.data as WorkExperience[],
+                    props.experienceLimit,
+                    (entry) => entry.title,
+                );
+            else if (id === 'custom_sections')
+                append(
+                    form.custom_sections,
+                    source.data as CustomSection[],
+                    props.customSectionLimit,
+                    (entry) => entry.title,
+                );
+            else if (form.cv)
+                append(
+                    cvEntries(form.cv, id),
+                    source.data as ReturnType<typeof cvEntries>,
+                    props.cvEntryLimit,
+                    (entry) => String(entry[cvHeading(id)]),
+                );
+        }
+    }
+    return choices;
+});
+
+function importProfile(ids: string[]) {
+    for (const choice of importChoices.value) {
+        if (!choice.blocked && ids.includes(choice.id)) choice.apply();
+    }
 }
 
 async function removeRole(index: number) {
@@ -377,7 +585,8 @@ function recoverDraft() {
     olderRecoveryRevision.value =
         pending.revision !== props.revision ? pending.revision : null;
     recovery.value = null;
-    Object.assign(form, pending, { revision: props.revision });
+    const cv = form.cv && pending.cv ? { ...form.cv, ...pending.cv } : form.cv;
+    Object.assign(form, pending, { cv, revision: props.revision });
 }
 
 async function loadLatestVersion() {
@@ -385,9 +594,9 @@ async function loadLatestVersion() {
     router.get(show.url(props.id), {}, { preserveScroll: true });
 }
 
-async function addSection() {
+async function addSection(source?: CustomSection) {
     const id = window.crypto.randomUUID();
-    form.custom_sections.push({ id, title: '', body: '' });
+    form.custom_sections.push({ title: '', body: '', ...source, id });
     await nextTick();
     document.getElementById(`section-${id}-title`)?.focus();
 }
@@ -898,6 +1107,22 @@ onUnmounted(() => {
             ref="conversion-dialog"
             :source="{ id, title, revision }"
         />
+        <DocumentHealthDialog
+            ref="document-health-dialog"
+            v-model:paper="paper"
+            :document-id="id"
+            :revision="revision"
+            :dirty="form.isDirty"
+        />
+        <ProfessionalProfileDialog
+            ref="professional-profile-dialog"
+            :document-id="id"
+            :revision="revision"
+            :profile-revision="professionalProfile.revision"
+            :sections="profileSections"
+            :import-choices="importChoices"
+            @import="importProfile"
+        />
         <div
             class="mx-auto grid max-w-screen-2xl lg:grid-cols-[minmax(19rem,24rem)_minmax(0,1fr)]"
         >
@@ -969,7 +1194,24 @@ onUnmounted(() => {
                         Convert to
                         {{ conversionKind === 'cv' ? 'CV' : 'résumé' }}
                     </Button>
+                    <Button
+                        type="button"
+                        variant="outline"
+                        :disabled="
+                            editingLocked ||
+                            form.processing ||
+                            form.isDirty ||
+                            Boolean(form.errors.revision)
+                        "
+                        @click="professionalProfileDialog?.open()"
+                        >Master Professional Profile</Button
+                    >
                 </div>
+                <CvLayoutEditor
+                    v-if="form.cv"
+                    :sections="form.cv.layout"
+                    :disabled="editingLocked"
+                />
                 <div
                     v-if="form.errors.revision"
                     class="space-y-2 border-b bg-accent px-5 py-4 sm:px-6"
@@ -1099,7 +1341,7 @@ onUnmounted(() => {
                                 form.processing ||
                                 form.experience.length >= experienceLimit
                             "
-                            @click="addRole"
+                            @click="addRole()"
                         >
                             <Plus aria-hidden="true" /> Add role
                         </Button>
@@ -1131,6 +1373,24 @@ onUnmounted(() => {
                         <legend class="px-1 text-sm font-semibold">
                             Role {{ index + 1 }}
                         </legend>
+                        <label
+                            v-if="form.cv"
+                            class="flex items-center gap-2 text-sm"
+                        >
+                            <input v-model="role.hidden" type="checkbox" /> Hide
+                            this role
+                        </label>
+                        <Button
+                            v-if="form.cv"
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            :disabled="
+                                form.experience.length >= experienceLimit
+                            "
+                            @click="addRole(role)"
+                            >Duplicate role</Button
+                        >
                         <Button
                             type="button"
                             variant="ghost"
@@ -1300,7 +1560,7 @@ onUnmounted(() => {
                                 form.custom_sections.length >=
                                     customSectionLimit
                             "
-                            @click="addSection"
+                            @click="addSection()"
                         >
                             <Plus aria-hidden="true" /> Add section
                         </Button>
@@ -1333,6 +1593,25 @@ onUnmounted(() => {
                         <legend class="px-1 text-sm font-semibold">
                             Custom section {{ index + 1 }}
                         </legend>
+                        <label
+                            v-if="form.cv"
+                            class="flex items-center gap-2 text-sm"
+                        >
+                            <input v-model="section.hidden" type="checkbox" />
+                            Hide this custom section
+                        </label>
+                        <Button
+                            v-if="form.cv"
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            :disabled="
+                                form.custom_sections.length >=
+                                customSectionLimit
+                            "
+                            @click="addSection(section)"
+                            >Duplicate section</Button
+                        >
                         <div class="grid gap-2">
                             <Label :for="`section-${section.id}-title`"
                                 >Section heading</Label
@@ -1413,9 +1692,10 @@ onUnmounted(() => {
                     </fieldset>
                 </section>
                 <CvEntriesEditor
-                    v-if="form.cv && cvFields"
+                    v-if="form.cv && cvFields && cvGroups"
                     :draft="form.cv"
                     :fields="cvFields"
+                    :groups="cvGroups"
                     :errors="form.errors"
                     :limit="cvEntryLimit"
                     :disabled="editingLocked"
@@ -1492,6 +1772,15 @@ onUnmounted(() => {
                     >
                         Live preview
                     </h2>
+                    <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        :disabled="!hasSavedContent || editingLocked"
+                        @click="healthDialog?.open()"
+                    >
+                        Document health
+                    </Button>
                     <div class="flex items-center gap-2">
                         <Label for="resume-template">Template</Label>
                         <select
@@ -1509,8 +1798,50 @@ onUnmounted(() => {
                             </option>
                         </select>
                     </div>
+                    <div
+                        v-if="form.cv"
+                        class="flex w-full flex-wrap items-center gap-3"
+                    >
+                        <label class="flex items-center gap-2 text-sm">
+                            <input
+                                v-model="form.page_numbers"
+                                type="checkbox"
+                                :disabled="editingLocked"
+                            />
+                            Add page numbers from page 2
+                        </label>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            :disabled="!hasSavedContent"
+                            @click="showSavedPages = !showSavedPages"
+                        >
+                            {{
+                                showSavedPages
+                                    ? 'Back to live preview'
+                                    : 'Preview saved pages'
+                            }}
+                        </Button>
+                        <p
+                            v-if="!hasSavedContent || showSavedPages"
+                            class="text-xs text-muted-foreground"
+                        >
+                            {{
+                                hasSavedContent
+                                    ? 'Showing the last saved PDF.'
+                                    : 'Save your draft to preview PDF pages.'
+                            }}
+                        </p>
+                    </div>
                     <p
-                        v-if="form.template !== 'ats-section-lines'"
+                        v-if="
+                            [
+                                'modern-two-column',
+                                'editorial-serif',
+                                'portfolio-grid',
+                            ].includes(form.template)
+                        "
                         class="w-full text-xs text-muted-foreground"
                     >
                         This creative layout can change how applicant tracking
@@ -1518,185 +1849,203 @@ onUnmounted(() => {
                     </p>
                     <InputError :message="form.errors.template" />
                 </div>
-                <div class="px-3 py-5 sm:px-6 sm:py-8">
+                <CvPagePreview
+                    v-if="showSavedPages && form.cv && hasSavedContent"
+                    v-model:paper="paper"
+                    :document-id="id"
+                    :revision="revision"
+                />
+                <div v-else class="px-3 py-5 sm:px-6 sm:py-8">
                     <article
                         :aria-label="`${documentCaption} preview`"
                         :data-template="form.template"
                         class="mx-auto aspect-[210/297] w-full max-w-[39rem] space-y-4 bg-white p-6 text-[#242a2b] shadow-sm sm:p-10 lg:p-12"
                     >
-                        <header
-                            class="resume-heading space-y-2 border-b border-[#d3dcda] pb-4"
-                        >
-                            <h3
-                                class="studio-title font-serif font-semibold wrap-anywhere"
-                            >
-                                {{ form.basics.name.trim() || 'Your name' }}
-                            </h3>
-                            <ul
-                                v-if="contactDetails.length"
-                                class="flex flex-wrap gap-x-3 gap-y-1 text-xs leading-relaxed text-[#465654]"
-                            >
-                                <li
-                                    v-for="(detail, index) in contactDetails"
-                                    :key="index"
-                                    class="max-w-full wrap-anywhere"
-                                >
-                                    {{ detail }}
-                                </li>
-                            </ul>
-                        </header>
-                        <div
-                            class="resume-columns"
-                            :class="{ 'has-rail': railSkills.length }"
-                        >
-                            <aside
-                                v-if="railSkills.length"
-                                class="skills-rail min-w-0 space-y-2 p-2 sm:p-3"
-                            >
-                                <h4 class="text-sm font-semibold">Skills</h4>
-                                <ul class="space-y-1 text-xs wrap-anywhere">
-                                    <li
-                                        v-for="(skill, index) in railSkills"
-                                        :key="index"
-                                    >
-                                        {{ skill }}
-                                    </li>
-                                </ul>
-                            </aside>
-                            <div class="min-w-0 space-y-4">
-                                <CvPreview
-                                    v-if="form.cv && cvFields"
-                                    :draft="form.cv"
-                                    :fields="cvFields"
-                                    :summary="form.summary"
-                                    part="profile"
-                                />
-                                <section
-                                    v-else-if="
-                                        !form.summary_hidden &&
-                                        form.summary.trim()
-                                    "
-                                    class="space-y-2"
-                                >
-                                    <h4
-                                        class="border-b border-[#d3dcda] pb-1 text-sm font-semibold text-[#176b63]"
-                                    >
-                                        Professional Summary
-                                    </h4>
-                                    <p
-                                        class="text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap"
-                                    >
-                                        {{ form.summary }}
-                                    </p>
-                                </section>
-                                <section
-                                    v-if="previewExperience.length"
-                                    class="space-y-3"
-                                >
-                                    <h4
-                                        class="border-b border-[#d3dcda] pb-1 text-sm font-semibold text-[#176b63]"
-                                    >
-                                        Experience
-                                    </h4>
-                                    <article
-                                        v-for="role in previewExperience"
-                                        :key="role.id"
-                                        class="space-y-1 text-sm leading-relaxed wrap-anywhere"
-                                    >
-                                        <div
-                                            class="flex flex-wrap justify-between gap-x-3"
-                                        >
-                                            <h5
-                                                v-if="
-                                                    role.title || role.company
-                                                "
-                                                class="font-semibold"
-                                            >
-                                                {{
-                                                    [role.title, role.company]
-                                                        .filter(Boolean)
-                                                        .join(' · ')
-                                                }}
-                                            </h5>
-                                            <p
-                                                v-if="role.period"
-                                                class="text-xs text-[#465654]"
-                                            >
-                                                {{ role.period }}
-                                            </p>
-                                        </div>
-                                        <ul
-                                            v-if="role.bullets.length"
-                                            class="list-disc space-y-1 pl-5"
-                                        >
-                                            <li
-                                                v-for="(
-                                                    bullet, index
-                                                ) in role.bullets"
-                                                :key="index"
-                                            >
-                                                {{ bullet }}
-                                            </li>
-                                        </ul>
-                                    </article>
-                                </section>
-                            </div>
-                        </div>
-                        <section
-                            v-if="previewSkills.length > railSkills.length"
-                            class="space-y-2"
-                        >
-                            <h4
-                                class="border-b border-[#d3dcda] pb-1 text-sm font-semibold text-[#176b63]"
-                            >
-                                {{
-                                    railSkills.length
-                                        ? 'Additional Skills'
-                                        : 'Skills'
-                                }}
-                            </h4>
-                            <p class="text-sm leading-relaxed wrap-anywhere">
-                                {{
-                                    previewSkills
-                                        .slice(railSkills.length)
-                                        .join(' · ')
-                                }}
-                            </p>
-                        </section>
                         <CvPreview
                             v-if="form.cv && cvFields"
                             :draft="form.cv"
                             :fields="cvFields"
-                            part="entries"
+                            :summary="form.summary"
+                            :name="form.basics.name"
+                            :contact="contactDetails"
+                            :experience="previewExperience"
+                            :skills="previewSkills"
+                            :custom="previewSections"
                         />
-                        <div class="resume-sections">
+                        <template v-else>
+                            <header
+                                v-if="!retainedHidden.includes('basics')"
+                                class="resume-heading space-y-2 border-b border-[#d3dcda] pb-4"
+                            >
+                                <h3
+                                    class="studio-title font-serif font-semibold wrap-anywhere"
+                                >
+                                    {{ form.basics.name.trim() || 'Your name' }}
+                                </h3>
+                                <ul
+                                    v-if="contactDetails.length"
+                                    class="flex flex-wrap gap-x-3 gap-y-1 text-xs leading-relaxed text-[#465654]"
+                                >
+                                    <li
+                                        v-for="(
+                                            detail, index
+                                        ) in contactDetails"
+                                        :key="index"
+                                        class="max-w-full wrap-anywhere"
+                                    >
+                                        {{ detail }}
+                                    </li>
+                                </ul>
+                            </header>
+                            <div
+                                class="resume-columns"
+                                :class="{ 'has-rail': railSkills.length }"
+                            >
+                                <aside
+                                    v-if="railSkills.length"
+                                    class="skills-rail min-w-0 space-y-2 p-2 sm:p-3"
+                                >
+                                    <h4 class="text-sm font-semibold">
+                                        Skills
+                                    </h4>
+                                    <ul class="space-y-1 text-xs wrap-anywhere">
+                                        <li
+                                            v-for="(skill, index) in railSkills"
+                                            :key="index"
+                                        >
+                                            {{ skill }}
+                                        </li>
+                                    </ul>
+                                </aside>
+                                <div class="min-w-0 space-y-4">
+                                    <section
+                                        v-if="
+                                            !form.summary_hidden &&
+                                            form.summary.trim()
+                                        "
+                                        class="space-y-2"
+                                    >
+                                        <h4
+                                            class="border-b border-[#d3dcda] pb-1 text-sm font-semibold text-[#176b63]"
+                                        >
+                                            Professional Summary
+                                        </h4>
+                                        <p
+                                            class="text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap"
+                                        >
+                                            {{ form.summary }}
+                                        </p>
+                                    </section>
+                                    <section
+                                        v-if="previewExperience.length"
+                                        class="space-y-3"
+                                    >
+                                        <h4
+                                            class="border-b border-[#d3dcda] pb-1 text-sm font-semibold text-[#176b63]"
+                                        >
+                                            Experience
+                                        </h4>
+                                        <article
+                                            v-for="role in previewExperience"
+                                            :key="role.id"
+                                            class="space-y-1 text-sm leading-relaxed wrap-anywhere"
+                                        >
+                                            <div
+                                                class="flex flex-wrap justify-between gap-x-3"
+                                            >
+                                                <h5
+                                                    v-if="
+                                                        role.title ||
+                                                        role.company
+                                                    "
+                                                    class="font-semibold"
+                                                >
+                                                    {{
+                                                        [
+                                                            role.title,
+                                                            role.company,
+                                                        ]
+                                                            .filter(Boolean)
+                                                            .join(' · ')
+                                                    }}
+                                                </h5>
+                                                <p
+                                                    v-if="role.period"
+                                                    class="text-xs text-[#465654]"
+                                                >
+                                                    {{ role.period }}
+                                                </p>
+                                            </div>
+                                            <ul
+                                                v-if="role.bullets.length"
+                                                class="list-disc space-y-1 pl-5"
+                                            >
+                                                <li
+                                                    v-for="(
+                                                        bullet, index
+                                                    ) in role.bullets"
+                                                    :key="index"
+                                                >
+                                                    {{ bullet }}
+                                                </li>
+                                            </ul>
+                                        </article>
+                                    </section>
+                                </div>
+                            </div>
                             <section
-                                v-for="section in previewSections"
-                                :key="section.id"
-                                :class="{
-                                    'wide-panel':
-                                        Array.from(section.title + section.body)
-                                            .length > 200 ||
-                                        section.body.split('\n').length > 4,
-                                }"
+                                v-if="previewSkills.length > railSkills.length"
                                 class="space-y-2"
                             >
                                 <h4
-                                    class="border-b border-[#d3dcda] pb-1 text-sm font-semibold wrap-anywhere text-[#176b63]"
+                                    class="border-b border-[#d3dcda] pb-1 text-sm font-semibold text-[#176b63]"
                                 >
                                     {{
-                                        section.title.trim() ||
-                                        'Section heading'
+                                        railSkills.length
+                                            ? 'Additional Skills'
+                                            : 'Skills'
                                     }}
                                 </h4>
                                 <p
-                                    v-if="section.body.trim()"
-                                    class="text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap"
+                                    class="text-sm leading-relaxed wrap-anywhere"
                                 >
-                                    {{ section.body }}
+                                    {{
+                                        previewSkills
+                                            .slice(railSkills.length)
+                                            .join(' · ')
+                                    }}
                                 </p>
                             </section>
-                        </div>
+                            <div class="resume-sections">
+                                <section
+                                    v-for="section in previewSections"
+                                    :key="section.id"
+                                    :class="{
+                                        'wide-panel':
+                                            Array.from(
+                                                section.title + section.body,
+                                            ).length > 200 ||
+                                            section.body.split('\n').length > 4,
+                                    }"
+                                    class="space-y-2"
+                                >
+                                    <h4
+                                        class="border-b border-[#d3dcda] pb-1 text-sm font-semibold wrap-anywhere text-[#176b63]"
+                                    >
+                                        {{
+                                            section.title.trim() ||
+                                            'Section heading'
+                                        }}
+                                    </h4>
+                                    <p
+                                        v-if="section.body.trim()"
+                                        class="text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap"
+                                    >
+                                        {{ section.body }}
+                                    </p>
+                                </section>
+                            </div>
+                        </template>
                     </article>
                 </div>
             </section>
@@ -1715,11 +2064,25 @@ onUnmounted(() => {
     background: #eef3f1;
     color: #245b55;
 }
-[data-template='modern-two-column'] .resume-heading {
+[data-template='professional-cv'] :deep(.resume-heading) {
+    border-color: #255850;
+}
+[data-template='professional-cv'] :deep(.studio-title) {
+    font-family: var(--font-sans);
+}
+[data-template='academic-cv'] :deep(.resume-heading) {
+    border-color: #495a73;
+}
+[data-template='academic-cv'] :deep(h4) {
+    font-family: var(--font-serif);
+    color: #33445f;
+    border-color: #97a4b7;
+}
+[data-template='modern-two-column'] :deep(.resume-heading) {
     border-top: 3px solid #245b55;
     padding-top: 0.75rem;
 }
-[data-template='editorial-serif'] .resume-heading {
+[data-template='editorial-serif'] :deep(.resume-heading) {
     background: #faf4ea;
     border-color: #763c42;
     padding: 1rem;
@@ -1728,13 +2091,13 @@ onUnmounted(() => {
     background: #faf4ea;
     color: #763c42;
 }
-[data-template='editorial-serif'] h4 {
+[data-template='editorial-serif'] :deep(h4) {
     color: #763c42;
 }
-[data-template='portfolio-grid'] .resume-heading {
+[data-template='portfolio-grid'] :deep(.resume-heading) {
     border-bottom: 2px solid #3e5c7c;
 }
-[data-template='portfolio-grid'] h4 {
+[data-template='portfolio-grid'] :deep(h4) {
     color: #294964;
 }
 .resume-sections {

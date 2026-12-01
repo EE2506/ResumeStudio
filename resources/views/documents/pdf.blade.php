@@ -30,6 +30,11 @@
         .portfolio-grid header { border-bottom: 2pt solid #3e5c7c; }
         .portfolio-grid h2, .portfolio-grid a { color: #294964; }
         .portfolio-grid .panel { padding: 8pt; margin-top: 8pt; border-top: 1pt solid #526d8b; background: #edf2f7; }
+        .professional-cv header { border-bottom: 0.75pt solid #255850; padding-bottom: 7pt; }
+        .professional-cv h1 { font: bold 24pt 'DejaVu Sans', sans-serif; }
+        .academic-cv header { border-bottom: 0.75pt solid #495a73; padding-bottom: 8pt; }
+        .academic-cv h1 { font: bold 27pt 'DejaVu Serif', serif; }
+        .academic-cv h2 { font-family: 'DejaVu Serif', serif; color: #33445f; border-color: #97a4b7; }
         .panel.compact { display: inline-block; vertical-align: top; width: 44%; margin-right: 2%; page-break-inside: avoid; }
         .resume-layout { position: relative; }
         .resume-layout.has-rail { min-height: 205pt; }
@@ -54,6 +59,9 @@
     </style>
 </head>
 <body class="{{ $template }}">
+    @if ($cvLayout !== null)
+        @include('documents.cv-content')
+    @else
     <header>
     <h1>{{ $name }}</h1>
     <p class="contact">
@@ -74,14 +82,9 @@
         @endif
         <div class="resume-main">
 
-    @if ($summary !== '' || array_filter($cv['profile'], fn ($value) => $value !== ''))
-        <h2>{{ $documentLabel === 'CV' ? 'Professional Profile' : 'Professional Summary' }}</h2>
-        @if ($summary !== '') <p>{!! nl2br(e($summary)) !!}</p> @endif
-        @foreach ($cvFields['profile'] as $key => $field)
-            @if (($cv['profile'][$key] ?? '') !== '')
-                <p><strong>{{ $field['label'] }}</strong> {!! nl2br(e($cv['profile'][$key])) !!}</p>
-            @endif
-        @endforeach
+    @if ($summary !== '')
+        <h2>Professional Summary</h2>
+        <p>{!! nl2br(e($summary)) !!}</p>
     @endif
 
     @if ($experience)
@@ -114,32 +117,13 @@
         <p>{{ implode(' · ', array_slice($skills, count($rail))) }}</p>
     @endif
 
-    @foreach (['projects' => ['Projects', 'name'], 'certifications' => ['Certifications and Licenses', 'title']] as $group => [$heading, $titleKey])
-        @if ($cv[$group])
-            <h2>{{ $heading }}</h2>
-            @foreach ($cv[$group] as $entry)
-                <h3>{{ $entry[$titleKey] }}</h3>
-                @foreach ($cvFields[$group] as $key => $field)
-                    @if ($key !== $titleKey && ($entry[$key] ?? '') !== '')
-                        @if ($field['type'] === 'url')
-                            @if (\Illuminate\Support\Str::isUrl($entry[$key], ['http', 'https']))
-                                <p><a href="{{ $entry[$key] }}">{{ $field['label'] }}</a></p>
-                            @endif
-                        @else
-                            <p><strong>{{ $field['label'] }}</strong> {!! nl2br(e($entry[$key])) !!}</p>
-                        @endif
-                    @endif
-                @endforeach
-            @endforeach
-        @endif
-    @endforeach
-
     @foreach ($sections as $section)
         <section @class(['panel' => $template === 'portfolio-grid', 'compact' => $template === 'portfolio-grid' && mb_strlen($section['title'].$section['body']) <= 200 && substr_count($section['body'], "\n") <= 3])>
         <h2>{{ $section['title'] }}</h2>
         @if ($section['body'] !== '') <p>{!! nl2br(e($section['body'])) !!}</p> @endif
         </section>
     @endforeach
+    @endif
     @if ($downloadUrl ?? null)
         <a class="publish-download" href="{{ $downloadUrl }}">Download PDF</a>
     @endif

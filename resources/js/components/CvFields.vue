@@ -40,7 +40,9 @@ const controlClass =
             v-else
             :id="`${prefix}.${key}`"
             v-model="textValues[key]"
-            :type="field.type"
+            :type="field.type === 'year' ? 'text' : field.type"
+            :inputmode="field.type === 'year' ? 'numeric' : undefined"
+            :pattern="field.type === 'year' ? '[0-9]{4}' : undefined"
             :maxlength="field.max"
             :required="field.required"
             :aria-invalid="Boolean(errors[`${prefix}.${key}`])"

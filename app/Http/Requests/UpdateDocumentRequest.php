@@ -22,9 +22,13 @@ class UpdateDocumentRequest extends FormRequest
     /** @return array<string, list<mixed>> */
     public function rules(): array
     {
+        $document = $this->route('document');
+        $type = $document instanceof Document ? $document->type : 'resume';
+
         return [
             'revision' => ['required', 'integer', 'min:0'],
-            'template' => ['sometimes', 'required', Rule::in(array_keys(Document::TEMPLATES))],
+            'template' => ['sometimes', 'required', Rule::in(array_keys(Document::templatesFor($type)))],
+            'page_numbers' => ['sometimes', 'nullable', Rule::prohibitedIf($type !== 'cv'), 'boolean'],
             'basics' => ['present', 'array:name,email,phone,location,website'],
             'basics.name' => ['nullable', 'string', 'max:120'],
             'basics.email' => ['nullable', 'email', 'max:254'],
@@ -34,7 +38,7 @@ class UpdateDocumentRequest extends FormRequest
             'summary' => ['present', 'nullable', 'string', 'max:2000'],
             'summary_hidden' => ['sometimes', 'boolean'],
             'experience' => ['sometimes', 'array', 'list', 'max:'.Document::EXPERIENCE_LIMIT],
-            'experience.*' => ['required', 'array:id,title,company,start_date,end_date,current,achievements'],
+            'experience.*' => ['required', 'array:id,title,company,start_date,end_date,current,achievements,hidden'],
             'experience.*.id' => ['required', 'uuid', 'distinct:ignore_case'],
             'experience.*.title' => ['required', 'string', 'max:120'],
             'experience.*.company' => ['required', 'string', 'max:120'],
@@ -42,12 +46,14 @@ class UpdateDocumentRequest extends FormRequest
             'experience.*.end_date' => ['nullable', 'date_format:Y-m'],
             'experience.*.current' => ['required', 'boolean'],
             'experience.*.achievements' => ['nullable', 'string', 'max:1500'],
+            'experience.*.hidden' => ['sometimes', 'boolean'],
             'skills' => ['sometimes', 'nullable', 'string', 'max:'.Document::SKILL_TEXT_LIMIT],
             'custom_sections' => ['sometimes', 'array', 'list', 'max:'.Document::CUSTOM_SECTION_LIMIT],
-            'custom_sections.*' => ['required', 'array:id,title,body'],
+            'custom_sections.*' => ['required', 'array:id,title,body,hidden'],
             'custom_sections.*.id' => ['required', 'uuid', 'distinct:ignore_case'],
             'custom_sections.*.title' => ['required', 'string', 'max:80'],
             'custom_sections.*.body' => ['nullable', 'string', 'max:1500'],
+            'custom_sections.*.hidden' => ['sometimes', 'boolean'],
         ] + CvSections::rules();
     }
 
@@ -65,7 +71,8 @@ class UpdateDocumentRequest extends FormRequest
                 $validator->errors()->add('cv', 'These sections are available only for CVs.');
             }
 
-            foreach (['projects' => ['start_date', 'end_date'], 'certifications' => ['issued_on', 'expires_on']] as $section => [$from, $to]) {
+            foreach (array_diff(array_keys(CvSections::fields()), ['profile']) as $section) {
+                [$from, $to] = $section === 'certifications' ? ['issued_on', 'expires_on'] : ['start_date', 'end_date'];
                 foreach ($input['cv'][$section] ?? [] as $index => $entry) {
                     if (isset($entry[$from], $entry[$to]) && $entry[$to] < $entry[$from]) {
                         $validator->errors()->add("cv.{$section}.{$index}.{$to}", 'Enter a date on or after the first date.');
