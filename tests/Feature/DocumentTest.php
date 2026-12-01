@@ -455,6 +455,53 @@ class DocumentTest extends TestCase
         $this->assertDatabaseHas('audit_logs', ['target_id' => $draft->id, 'event' => 'document.unpublished']);
     }
 
+    public function test_website_links_preserve_legacy_data_and_only_publish_on_opt_in(): void
+    {
+        $owner = User::factory()->create();
+        $draft = $owner->documents()->create(['title' => 'Legacy CV', 'type' => 'cv']);
+        $links = ['https://portfolio.example.test/', 'https://github.example.test/sample'];
+        $draft->content = ['basics' => ['name' => 'Fictional applicant', 'website' => $links[0]], 'summary' => 'Example'];
+        $draft->revision = 1;
+        $draft->save();
+        $show = route('documents.show', $draft);
+        $update = route('documents.update', $draft);
+        $publish = route('documents.publish', $draft);
+
+        $this->actingAs($owner)->get($show)->assertInertia(fn (AssertableInertia $page) => $page->where('basics.websites', [$links[0]]));
+        $this->post($publish, ['revision' => 1, 'contact_fields' => ['website'], 'allow_pdf' => false])->assertStatus(303);
+        $snapshot = DB::table('document_shares')->sole();
+        $shared = route('shares.show', decrypt($snapshot->encrypted_token, false));
+        DB::table('document_shares')->where('document_id', $draft->id)->update([
+            'snapshot' => Document::encryptRevision(['type' => 'cv', 'basics' => ['website' => $links[0]]]),
+        ]);
+        $this->get($shared)->assertOk()->assertSee('href="'.$links[0].'"', false);
+
+        $payload = ['revision' => 1, 'summary' => 'Example', 'basics' => ['websites' => $links]];
+        $unsafe = array_replace($payload, ['basics' => ['websites' => [$links[0], 'javascript:alert(1)']]]);
+        $this->patchJson($update, $unsafe)->assertUnprocessable()->assertJsonValidationErrors('basics.websites.1');
+        $this->patch($update, $payload)->assertStatus(303);
+        $this->assertSame(7, $draft->fresh()->schema_version);
+        $this->assertSame($links, $draft->fresh()->content['basics']['websites']);
+        $this->get($shared)->assertDontSee($links[1]);
+
+        $pdfText = implode("\n", $this->getJson(route('documents.health', [$draft, 'a4']))->assertOk()->json('text'));
+        foreach ($links as $url) {
+            $this->assertStringContainsString($url, $pdfText);
+        }
+        $this->post($publish, ['revision' => 2, 'contact_fields' => [], 'allow_pdf' => false])->assertStatus(303);
+        $this->get($shared)->assertDontSee($links[0])->assertDontSee($links[1]);
+        $this->post($publish, ['revision' => 2, 'contact_fields' => ['website'], 'allow_pdf' => true])->assertStatus(303);
+        $this->get($shared)->assertSee('href="'.$links[0].'"', false)->assertSee('href="'.$links[1].'"', false);
+
+        $this->post(route('documents.profile.save', $draft), [
+            'revision' => 2, 'profile_revision' => 0, 'sections' => ['basics'],
+        ])->assertStatus(303);
+        $this->get($show)->assertInertia(fn (AssertableInertia $page) => $page
+            ->where('professionalProfile.sections.basics.data.websites', $links));
+        $this->post(route('documents.restore', [$draft, 1]), ['revision' => 2])->assertStatus(303);
+        $this->get($show)->assertInertia(fn (AssertableInertia $page) => $page->where('basics.websites', [$links[0]]));
+    }
+
     /** @return array{id: string, title: string, company: string, start_date: string, end_date: string, current: bool, achievements: string} */
     private function rolePayload(): array
     {

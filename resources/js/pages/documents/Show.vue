@@ -19,6 +19,7 @@ import DocumentDraftDialog from '@/components/DocumentDraftDialog.vue';
 import DocumentHealthDialog from '@/components/DocumentHealthDialog.vue';
 import InputError from '@/components/InputError.vue';
 import ProfessionalProfileDialog from '@/components/ProfessionalProfileDialog.vue';
+import WebsiteLinksField from '@/components/WebsiteLinksField.vue';
 import type { ProfileChoice } from '@/components/ProfessionalProfileDialog.vue';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -46,7 +47,7 @@ type Contact = {
     email: string;
     phone: string;
     location: string;
-    website: string;
+    websites: string[];
 };
 
 type WorkExperience = {
@@ -80,6 +81,8 @@ const props = defineProps<{
     template: string;
     templates: Record<string, string>;
     basics: Contact;
+    websiteLimit: number;
+    websiteLength: number;
     summary: string;
     summaryHidden: boolean;
     experience: WorkExperience[];
@@ -139,13 +142,6 @@ const fields = [
         max: 40,
         autocomplete: 'tel',
     },
-    {
-        key: 'website',
-        label: 'Website or portfolio',
-        type: 'url',
-        max: 255,
-        autocomplete: 'url',
-    },
 ] as const;
 
 const roleFields = [
@@ -157,7 +153,7 @@ const roleFields = [
 
 function savedDraft() {
     return {
-        basics: { ...props.basics },
+        basics: { ...props.basics, websites: [...props.basics.websites] },
         summary: props.summary,
         summary_hidden: props.summaryHidden,
         page_numbers: props.pageNumbers,
@@ -218,7 +214,7 @@ const shareContactLabels: Record<ShareContact, string> = {
     location: 'Location',
     email: 'Email address',
     phone: 'Phone number',
-    website: 'Website or portfolio',
+    website: 'Website links',
 };
 const shareUrl = computed(() =>
     props.share && typeof window !== 'undefined'
@@ -236,12 +232,28 @@ const savedTimeFormat = new Intl.DateTimeFormat('en-PH', {
     timeStyle: 'short',
     timeZone: 'Asia/Manila',
 });
-const contactDetails = computed(() =>
-    fields
+const contactDetails = computed(() => [
+    ...fields
         .filter(({ key }) => key !== 'name')
         .map(({ key }) => form.basics[key].trim())
-        .filter(Boolean),
-);
+        .filter(Boolean)
+        .map((text) => ({ text, url: '' })),
+    ...form.basics.websites
+        .map((link) => link.trim())
+        .filter((link) => /^https?:\/\/[^\s]+$/i.test(link))
+        .map((link) => ({ text: link, url: link })),
+]);
+
+function updateWebsites(links: string[]) {
+    form.basics.websites = links;
+    form.clearErrors(
+        'basics.websites',
+        ...Object.keys(form.errors).filter(
+            (key): key is `basics.websites.${number}` =>
+                key.startsWith('basics.websites.'),
+        ),
+    );
+}
 
 const previewSkills = computed(() =>
     (!form.cv && props.retainedHidden.includes('skills') ? '' : form.skills)
@@ -367,20 +379,44 @@ const importChoices = computed(() => {
         };
         if (id === 'basics') {
             const data = source.data as Partial<Contact>;
+            const layout = form.cv?.layout.find((item) => item.key === id);
+            const hiddenConflict =
+                source.hidden &&
+                (!layout ||
+                    (!layout.hidden &&
+                        (fields.some(({ key }) =>
+                            Boolean(form.basics[key].trim()),
+                        ) ||
+                            form.basics.websites.some(Boolean))));
             for (const { key, label } of fields) {
                 const value = data[key];
                 if (!value) continue;
-                const layout = form.cv?.layout.find((item) => item.key === id);
                 const blocked =
-                    Boolean(form.basics[key].trim()) ||
-                    (source.hidden &&
-                        !layout?.hidden &&
-                        Object.values(form.basics).some(Boolean)) ||
-                    (source.hidden && !layout);
+                    Boolean(form.basics[key].trim()) || hiddenConflict;
                 add(key, `${label}: ${value}`, blocked, () => {
                     form.basics[key] = value;
                     if (source.hidden && layout) layout.hidden = true;
                 });
+            }
+            const missing =
+                data.websites?.filter(
+                    (url) => !form.basics.websites.includes(url),
+                ) ?? [];
+            if (missing.length) {
+                const available =
+                    props.websiteLimit - form.basics.websites.length;
+                add(
+                    'websites',
+                    `Website links: ${missing.slice(0, Math.max(1, available)).join(', ')}`,
+                    hiddenConflict || available <= 0,
+                    () => {
+                        form.basics.websites = [
+                            ...form.basics.websites,
+                            ...missing.slice(0, available),
+                        ];
+                        if (source.hidden && layout) layout.hidden = true;
+                    },
+                );
             }
         } else if (id === 'profile') {
             const data = source.data as Record<string, string | boolean>;
@@ -533,9 +569,15 @@ onMounted(async () => {
         recoveryCipher = await createDraftCipher(props.recoveryKey);
         const raw = window.sessionStorage.getItem(recoveryStorageKey);
         if (raw && recoveryCipher) {
-            recovery.value = JSON.parse(
+            const pending = JSON.parse(
                 await recoveryCipher.open(raw),
-            ) as DraftData;
+            ) as DraftData & { basics: { website?: string } };
+            const { website, ...basics } = pending.basics;
+            pending.basics = {
+                ...basics,
+                websites: basics.websites ?? (website ? [website] : []),
+            };
+            recovery.value = pending;
         }
     } catch {
         // A different login cannot decrypt an older session's copy.
@@ -1266,6 +1308,19 @@ onUnmounted(() => {
                             :message="form.errors[`basics.${field.key}`]"
                         />
                     </div>
+                    <WebsiteLinksField
+                        :model-value="form.basics.websites"
+                        :limit="websiteLimit"
+                        :maxlength="websiteLength"
+                        :error="form.errors['basics.websites']"
+                        :link-errors="
+                            form.basics.websites.map(
+                                (_, index) =>
+                                    form.errors[`basics.websites.${index}`],
+                            )
+                        "
+                        @update:model-value="updateWebsites"
+                    />
                 </fieldset>
                 <div class="grid gap-2 px-5 py-5 sm:px-6">
                     <h3 v-if="form.cv" class="mb-2 text-sm font-semibold">
@@ -1895,7 +1950,17 @@ onUnmounted(() => {
                                         :key="index"
                                         class="max-w-full wrap-anywhere"
                                     >
-                                        {{ detail }}
+                                        <a
+                                            v-if="detail.url"
+                                            :href="detail.url"
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            class="underline"
+                                            >{{ detail.text }}</a
+                                        >
+                                        <template v-else>{{
+                                            detail.text
+                                        }}</template>
                                     </li>
                                 </ul>
                             </header>

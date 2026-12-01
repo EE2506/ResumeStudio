@@ -9,7 +9,7 @@
                 @if ($basics['email']) <a href="mailto:{{ $basics['email'] }}">{{ $basics['email'] }}</a> @endif
                 @if ($phone) <a href="tel:{{ $phone }}">{{ $basics['phone'] }}</a>
                 @elseif ($basics['phone']) <span>{{ $basics['phone'] }}</span> @endif
-                @if ($website) <a href="{{ $website }}">{{ $website }}</a> @endif
+                @foreach ($websites as $website) <a href="{{ $website }}">{{ $website }}</a> @endforeach
             </p>
         </header>
     @elseif ($group === 'profile')

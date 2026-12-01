@@ -25,16 +25,23 @@ class UpdateDocumentRequest extends FormRequest
         $document = $this->route('document');
         $type = $document instanceof Document ? $document->type : 'resume';
 
+        return ['revision' => ['required', 'integer', 'min:0']] + self::editorRules($type);
+    }
+
+    /** @return array<string, list<mixed>> */
+    public static function editorRules(string $type): array
+    {
         return [
-            'revision' => ['required', 'integer', 'min:0'],
             'template' => ['sometimes', 'required', Rule::in(array_keys(Document::templatesFor($type)))],
             'page_numbers' => ['sometimes', 'nullable', Rule::prohibitedIf($type !== 'cv'), 'boolean'],
-            'basics' => ['present', 'array:name,email,phone,location,website'],
+            'basics' => ['present', 'array:name,email,phone,location,website,websites'],
             'basics.name' => ['nullable', 'string', 'max:120'],
             'basics.email' => ['nullable', 'email', 'max:254'],
             'basics.phone' => ['nullable', 'string', 'max:40'],
             'basics.location' => ['nullable', 'string', 'max:120'],
-            'basics.website' => ['nullable', 'url:http,https', 'max:255'],
+            'basics.website' => ['nullable', 'url:http,https', 'max:'.Document::WEBSITE_LENGTH],
+            'basics.websites' => ['sometimes', 'array', 'list', 'max:'.Document::WEBSITE_LIMIT],
+            'basics.websites.*' => ['required', 'string', 'url:http,https', 'max:'.Document::WEBSITE_LENGTH, 'distinct:strict'],
             'summary' => ['present', 'nullable', 'string', 'max:2000'],
             'summary_hidden' => ['sometimes', 'boolean'],
             'experience' => ['sometimes', 'array', 'list', 'max:'.Document::EXPERIENCE_LIMIT],
@@ -60,14 +67,21 @@ class UpdateDocumentRequest extends FormRequest
     /** @return list<Closure(Validator): void> */
     public function after(): array
     {
-        return [function (Validator $validator): void {
+        $document = $this->route('document');
+
+        return [self::checkContent($document instanceof Document ? $document->type : 'resume')];
+    }
+
+    /** @return Closure(Validator): void */
+    public static function checkContent(string $type): Closure
+    {
+        return static function (Validator $validator) use ($type): void {
             if ($validator->errors()->isNotEmpty()) {
                 return;
             }
 
             $input = $validator->validated();
-            $document = $this->route('document');
-            if (isset($input['cv']) && (! $document instanceof Document || $document->type !== 'cv')) {
+            if (isset($input['cv']) && $type !== 'cv') {
                 $validator->errors()->add('cv', 'These sections are available only for CVs.');
             }
 
@@ -95,6 +109,6 @@ class UpdateDocumentRequest extends FormRequest
                     $validator->errors()->add("experience.{$index}.end_date", 'The end month must be on or after the start month.');
                 }
             }
-        }];
+        };
     }
 }

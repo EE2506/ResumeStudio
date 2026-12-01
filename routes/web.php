@@ -80,6 +80,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
             'documentView' => $view,
             'savedDocumentCount' => $documentsEnabled && $plan === 'Normal' ? $user->documents()->count() : null,
             'documentLimit' => $plan === 'Normal' ? Document::NORMAL_LIMIT : null,
+            'websiteLimit' => Document::WEBSITE_LIMIT,
+            'websiteLength' => Document::WEBSITE_LENGTH,
             'documentStatus' => $request->session()->get('documentStatus'),
             'recoveryDays' => Document::RECOVERY_DAYS,
             'developerMode' => WorkspaceAvailability::enabled() && DeveloperAccess::hasSession($user, $request) ? $request->session()->get(DeveloperAccess::MODE_SESSION, 'developer') : null,
@@ -95,6 +97,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
     });
 
     Route::post('documents', [DocumentController::class, 'store'])->name('documents.store');
+    Route::post('documents/import', [DocumentController::class, 'importDocument'])
+        ->middleware('throttle:12,1,document-import')->name('documents.import-content');
     Route::get('documents/{document}', [DocumentController::class, 'show'])
         ->middleware('cache.headers:private;no_store')->name('documents.show');
     Route::patch('documents/{document}', [DocumentController::class, 'update'])->name('documents.update');

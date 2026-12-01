@@ -72,7 +72,7 @@ class ResumePdf
         if (CvSections::isHidden($cv, 'basics')) {
             unset($content['basics']);
         }
-        $basics = array_replace(Document::EMPTY_BASICS, $content['basics'] ?? []);
+        $basics = Document::contactDetails($content['basics'] ?? []);
         $phone = preg_replace('/[^0-9+]/', '', $basics['phone']) ?? '';
         $template = Document::resolveTemplate($content['type'] ?? 'resume', $content['cv_variant'] ?? null, $content['template'] ?? null);
         $skills = CvSections::isHidden($cv, 'skills') ? [] : ($content['skills'] ?? []);
@@ -96,7 +96,7 @@ class ResumePdf
             'template' => $template,
             'rail' => $rail,
             'basics' => $basics,
-            'website' => Str::isUrl($basics['website'], ['http', 'https']) ? $basics['website'] : '',
+            'websites' => array_filter($basics['websites'], static fn (string $website): bool => Str::isUrl($website, ['http', 'https'])),
             'phone' => $phone,
             'summary' => Document::summaryIsHidden($content['type'] ?? 'resume', $content) ? '' : ($content['summary'] ?? ''),
             'cv' => CvSections::visible($label === 'CV' ? $cv : []),

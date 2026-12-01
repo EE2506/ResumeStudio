@@ -8,7 +8,7 @@ const props = defineProps<{
     fields: CvFields;
     summary: string;
     name: string;
-    contact: string[];
+    contact: { text: string; url: string }[];
     experience: {
         id: string;
         title: string;
@@ -100,7 +100,15 @@ const headingClass =
                     :key="index"
                     class="max-w-full wrap-anywhere"
                 >
-                    {{ detail }}
+                    <a
+                        v-if="detail.url"
+                        :href="detail.url"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="underline"
+                        >{{ detail.text }}</a
+                    >
+                    <template v-else>{{ detail.text }}</template>
                 </li>
             </ul>
         </header>

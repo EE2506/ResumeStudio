@@ -16,6 +16,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -31,17 +32,51 @@ class DocumentController extends Controller
         Gate::authorize('create', Document::class);
         $input = $request->validate($this->draftRules($request));
 
-        DB::transaction(function () use ($request, $input): void {
+        $this->createDraft($request->user(), $input);
+
+        return to_route('dashboard')->with('documentStatus', 'Draft created.');
+    }
+
+    public function importDocument(Request $request): RedirectResponse
+    {
+        Gate::authorize('create', Document::class);
+        $type = $request->input('type') === 'cv' ? 'cv' : 'resume';
+        $contentRules = array_filter(
+            UpdateDocumentRequest::editorRules($type),
+            static fn (string $key): bool => in_array(explode('.', $key, 2)[0], ['basics', 'summary', 'skills', 'experience', 'custom_sections'], true),
+            ARRAY_FILTER_USE_KEY,
+        );
+        $contentRules['custom_sections.*.title'][] = 'not_regex:/^\s*(?:education(?: and training)?|academic background|(?:professional )?references)\s*:?\s*$/i';
+        $input = Validator::make($request->all(), $this->draftRules($request) + $contentRules)
+            ->after(UpdateDocumentRequest::checkContent($type))
+            ->validate();
+
+        $document = $this->createDraft($request->user(), $input, imported: true);
+
+        return to_route('documents.show', $document, status: 303);
+    }
+
+    /** @param array<string, mixed> $input */
+    private function createDraft(User $user, array $input, bool $imported = false): Document
+    {
+        return DB::transaction(function () use ($user, $input, $imported): Document {
             // Lock the owner so concurrent requests cannot claim the same final draft slot.
-            $owner = User::query()->whereKey($request->user()->getAuthIdentifier())->lockForUpdate()->firstOrFail();
+            $owner = User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
             Gate::forUser($owner)->authorize('create', Document::class);
 
             $this->ensureDraftSlot($owner);
-            $document = $owner->documents()->create($this->draftAttributes($input));
-            $this->recordEvent($document, 'document.created');
-        }, attempts: 3);
+            $document = $owner->documents()->make($this->draftAttributes($input));
+            if ($imported) {
+                $document->revision = 0;
+                $document->schema_version = 1;
+                $this->applyContent($document, $input);
+            } else {
+                $document->save();
+            }
+            $this->recordEvent($document, $imported ? 'document.imported' : 'document.created');
 
-        return to_route('dashboard')->with('documentStatus', 'Draft created.');
+            return $document;
+        }, attempts: 3);
     }
 
     public function convert(Request $request, Document $document): RedirectResponse
@@ -130,7 +165,7 @@ class DocumentController extends Controller
                 $message = 'Draft restored.';
             }
 
-            $current->revision++;
+            $current->revision = (int) $current->revision + 1;
             $current->save();
             $this->recordEvent($current, 'document.'.$event);
 
@@ -187,7 +222,9 @@ class DocumentController extends Controller
             'template' => Document::resolveTemplate($document->type, $variant, $content['template'] ?? null),
             'templates' => Document::templatesFor($document->type),
             'pageNumbers' => $variant === null ? null : (bool) ($content['page_numbers'] ?? false),
-            'basics' => array_replace(Document::EMPTY_BASICS, $content['basics'] ?? []),
+            'basics' => Document::contactDetails($content['basics'] ?? []),
+            'websiteLimit' => Document::WEBSITE_LIMIT,
+            'websiteLength' => Document::WEBSITE_LENGTH,
             'summary' => $content['summary'] ?? '',
             'summaryHidden' => Document::summaryIsHidden($document->type, $content),
             'experience' => $content['experience'] ?? [],
@@ -223,61 +260,70 @@ class DocumentController extends Controller
             $current = $this->lockRevision($document, (int) $input['revision']);
             $this->snapshot($current);
 
-            $content = array_replace($current->content ?? [], [
-                'basics' => array_replace(Document::EMPTY_BASICS, array_filter($input['basics'], fn ($value): bool => $value !== null)),
-                'summary' => $input['summary'] ?? '',
-            ]);
-            if ($current->type === 'resume' && isset($input['summary_hidden'])) {
-                $content['summary_hidden'] = (bool) $input['summary_hidden'];
-            }
-            if (isset($input['template'])) {
-                $content['template'] = $input['template'];
-                $current->schema_version = max($current->schema_version, 4);
-            }
-            if ($current->type === 'cv' && isset($input['page_numbers'])) {
-                $content['page_numbers'] = (bool) $input['page_numbers'];
-            }
-
-            if (array_key_exists('experience', $input)) {
-                $content['experience'] = array_map(static fn (array $role): array => [
-                    'id' => strtolower($role['id']),
-                    'title' => $role['title'],
-                    'company' => $role['company'],
-                    'start_date' => $role['start_date'] ?? '',
-                    'end_date' => $role['current'] ? '' : ($role['end_date'] ?? ''),
-                    'current' => (bool) $role['current'],
-                    'achievements' => $role['achievements'] ?? '',
-                ] + (isset($role['hidden']) ? ['hidden' => (bool) $role['hidden']] : []), $input['experience']);
-                $current->schema_version = max($current->schema_version, 2);
-            }
-
-            if (array_key_exists('skills', $input)) {
-                $content['skills'] = Document::skillLines($input['skills']);
-                $current->schema_version = max($current->schema_version, 3);
-            }
-
-            if (array_key_exists('custom_sections', $input)) {
-                $content['custom_sections'] = array_map(static fn (array $section): array => [
-                    'id' => strtolower($section['id']),
-                    'title' => $section['title'],
-                    'body' => $section['body'] ?? '',
-                ] + (isset($section['hidden']) ? ['hidden' => (bool) $section['hidden']] : []), $input['custom_sections']);
-                $current->schema_version = max($current->schema_version, 3);
-            }
-
-            if (isset($input['cv'])) {
-                $content['cv'] = CvSections::draft(array_replace($content['cv'] ?? [], $input['cv']));
-                $legacyFields = ['profile', 'projects', 'certifications'];
-                $current->schema_version = max($current->schema_version, array_diff(array_keys($input['cv']), $legacyFields) ? 6 : 5);
-            }
-
-            $current->content = $content;
-            $current->revision++;
-            $current->save();
+            $this->applyContent($current, $input);
             $this->recordEvent($current, 'document.updated');
         }, attempts: 3);
 
         return to_route('documents.show', $document, status: 303);
+    }
+
+    /** @param array<string, mixed> $input */
+    private function applyContent(Document $current, array $input): void
+    {
+        $content = array_replace($current->content ?? [], [
+            'basics' => Document::contactDetails($input['basics']),
+            'summary' => $input['summary'] ?? '',
+        ]);
+        if (array_key_exists('websites', $input['basics']) || $content['basics']['websites'] !== []) {
+            $current->schema_version = max($current->schema_version, 7);
+        }
+        if ($current->type === 'resume' && isset($input['summary_hidden'])) {
+            $content['summary_hidden'] = (bool) $input['summary_hidden'];
+        }
+        if (isset($input['template'])) {
+            $content['template'] = $input['template'];
+            $current->schema_version = max($current->schema_version, 4);
+        }
+        if ($current->type === 'cv' && isset($input['page_numbers'])) {
+            $content['page_numbers'] = (bool) $input['page_numbers'];
+        }
+
+        if (array_key_exists('experience', $input)) {
+            $content['experience'] = array_map(static fn (array $role): array => [
+                'id' => strtolower($role['id']),
+                'title' => $role['title'],
+                'company' => $role['company'],
+                'start_date' => $role['start_date'] ?? '',
+                'end_date' => $role['current'] ? '' : ($role['end_date'] ?? ''),
+                'current' => (bool) $role['current'],
+                'achievements' => $role['achievements'] ?? '',
+            ] + (isset($role['hidden']) ? ['hidden' => (bool) $role['hidden']] : []), $input['experience']);
+            $current->schema_version = max($current->schema_version, 2);
+        }
+
+        if (array_key_exists('skills', $input)) {
+            $content['skills'] = Document::skillLines($input['skills']);
+            $current->schema_version = max($current->schema_version, 3);
+        }
+
+        if (array_key_exists('custom_sections', $input)) {
+            $content['custom_sections'] = array_map(static fn (array $section): array => [
+                'id' => strtolower($section['id']),
+                'title' => $section['title'],
+                'body' => $section['body'] ?? '',
+            ] + (isset($section['hidden']) ? ['hidden' => (bool) $section['hidden']] : []), $input['custom_sections']);
+            $current->schema_version = max($current->schema_version, 3);
+        }
+
+        if (isset($input['cv'])) {
+            $content['cv'] = CvSections::draft(array_replace($content['cv'] ?? [], $input['cv']));
+            $legacyFields = ['profile', 'projects', 'certifications'];
+            $current->schema_version = max($current->schema_version, array_diff(array_keys($input['cv']), $legacyFields) ? 6 : 5);
+        }
+
+        $current->content = $content;
+        $current->revision++;
+        $current->save();
     }
 
     public function restore(Request $request, Document $document, int $version): RedirectResponse
@@ -319,12 +365,15 @@ class DocumentController extends Controller
             }
             $contactFields = $input['contact_fields'];
             $allowedBasics = array_fill_keys(['name', ...$contactFields], true);
+            if (in_array('website', $contactFields, true)) {
+                $allowedBasics['websites'] = true;
+            }
 
             // Copy the public document schema without the private draft title or editor identifiers.
             $visible = static fn (array $entries): array => array_values(array_filter($entries, static fn (array $entry): bool => ! ($entry['hidden'] ?? false)));
             $snapshot = [
                 'type' => $current->type,
-                'basics' => array_intersect_key($content['basics'] ?? [], $allowedBasics),
+                'basics' => array_intersect_key(Document::contactDetails($content['basics'] ?? []), $allowedBasics),
                 'summary' => $content['summary'] ?? '',
                 'template' => Document::resolveTemplate($current->type, $current->resolvedCvVariant(), $content['template'] ?? null),
                 'experience' => array_map(static fn (array $role): array => array_intersect_key($role, array_fill_keys(['title', 'company', 'start_date', 'end_date', 'current', 'achievements'], true)), $visible($content['experience'] ?? [])),

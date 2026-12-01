@@ -12,10 +12,14 @@ class ProfessionalProfile
     public static function forOwner(string $owner): array
     {
         $profile = DB::table('professional_profiles')->where('user_id', $owner)->first();
+        $sections = $profile === null ? [] : array_intersect_key(Document::decryptRevision($profile->content), CvSections::groups());
+        if (is_array($sections['basics']['data'] ?? null)) {
+            $sections['basics']['data'] = Document::contactDetails($sections['basics']['data']);
+        }
 
         return [
             'revision' => (int) ($profile->revision ?? 0),
-            'sections' => $profile === null ? [] : array_intersect_key(Document::decryptRevision($profile->content), CvSections::groups()),
+            'sections' => $sections,
         ];
     }
 

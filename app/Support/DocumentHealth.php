@@ -48,7 +48,7 @@ class DocumentHealth
             $add('publication', 'Incomplete publication details', 'Review author credit, title, venue, and year. Add a publication URL or DOI where available.');
         }
 
-        $hasInvalidLink = ! $this->blank($contact['website'] ?? '') && ! Str::isUrl($contact['website'], ['http', 'https']);
+        $hasInvalidLink = Arr::some($contact['websites'], static fn (string $website): bool => ! Str::isUrl($website, ['http', 'https']));
         $hasInvalidDate = Arr::some($roles, fn (array $role): bool => $this->invalidDate($role['start_date'] ?? '', 'Y-m')
             || (! ($role['current'] ?? false) && $this->invalidDate($role['end_date'] ?? '', 'Y-m')));
 

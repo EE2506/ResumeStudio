@@ -3,6 +3,7 @@ import { Head, Link, useForm } from '@inertiajs/vue3';
 import {
     ChevronRight,
     FileText,
+    FileUp,
     Home,
     Moon,
     PanelLeftClose,
@@ -16,6 +17,7 @@ import { useMediaQuery, useStorage } from '@vueuse/core';
 import { computed, nextTick, ref, useTemplateRef } from 'vue';
 import AppLogo from '@/components/AppLogo.vue';
 import DocumentDraftDialog from '@/components/DocumentDraftDialog.vue';
+import DocumentImportDialog from '@/components/DocumentImportDialog.vue';
 import DeveloperModeSelect from '@/components/DeveloperModeSelect.vue';
 import type { DeveloperMode } from '@/components/DeveloperModeSelect.vue';
 import InputError from '@/components/InputError.vue';
@@ -50,6 +52,8 @@ defineProps<{
     memberName: string;
     plan: 'Normal' | 'Plus';
     documentLimit: number | null;
+    websiteLimit: number;
+    websiteLength: number;
     savedDocumentCount: number | null;
     documentView: 'active' | 'archive' | 'trash';
     documentStatus?: string;
@@ -81,6 +85,8 @@ const dateFormat = new Intl.DateTimeFormat('en-PH', {
 });
 const trashDialog = useTemplateRef<HTMLDialogElement>('trash-dialog');
 const draftDialog = useTemplateRef('draft-dialog');
+const importDialog = useTemplateRef('import-dialog');
+const importDropActive = ref(false);
 const documentsHeading =
     useTemplateRef<HTMLHeadingElement>('documents-heading');
 const trashTarget = ref<Draft | null>(null);
@@ -302,29 +308,66 @@ const links = [
                 <section
                     v-if="documents && documentView === 'active'"
                     aria-labelledby="create-document"
-                    class="space-y-3 rounded-lg border bg-card p-5 lg:p-6"
+                    class="grid gap-4 rounded-lg border bg-card p-5 sm:grid-cols-[1fr_auto] sm:items-center lg:p-6"
                 >
-                    <h2 id="create-document" class="font-semibold">
-                        Create a résumé or CV
-                    </h2>
-                    <div class="flex flex-wrap gap-3">
-                        <Button
-                            type="button"
-                            class="min-h-11"
-                            @click="draftDialog?.open('resume')"
-                        >
-                            <Plus aria-hidden="true" /> Create résumé
-                        </Button>
-                        <Button
-                            type="button"
-                            variant="outline"
-                            class="min-h-11"
-                            @click="draftDialog?.open('cv')"
-                        >
-                            <Plus aria-hidden="true" /> Create CV
-                        </Button>
+                    <div class="min-w-0 space-y-3">
+                        <h2 id="create-document" class="font-semibold">
+                            Create a résumé or CV
+                        </h2>
+                        <div class="flex flex-wrap gap-3">
+                            <Button
+                                type="button"
+                                class="min-h-11"
+                                @click="draftDialog?.open('resume')"
+                            >
+                                <Plus aria-hidden="true" /> Create résumé
+                            </Button>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                class="min-h-11"
+                                @click="draftDialog?.open('cv')"
+                            >
+                                <Plus aria-hidden="true" /> Create CV
+                            </Button>
+                        </div>
                     </div>
+                    <button
+                        type="button"
+                        class="inline-flex min-h-16 items-center gap-3 rounded-md border border-dashed px-4 py-2 text-left hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+                        :class="
+                            importDropActive
+                                ? 'border-primary bg-accent'
+                                : 'border-input'
+                        "
+                        aria-label="Import document"
+                        aria-describedby="quick-import-hint"
+                        @click="importDialog?.open()"
+                        @dragover.prevent="importDropActive = true"
+                        @dragleave="importDropActive = false"
+                        @drop.prevent="
+                            importDropActive = false;
+                            importDialog?.open($event.dataTransfer?.files);
+                        "
+                    >
+                        <FileUp class="size-5 shrink-0" aria-hidden="true" />
+                        <span>
+                            <span class="block text-sm font-medium"
+                                >Import document</span
+                            >
+                            <span
+                                id="quick-import-hint"
+                                class="block text-xs text-muted-foreground"
+                                >Drop a PDF or Markdown file here</span
+                            >
+                        </span>
+                    </button>
                     <DocumentDraftDialog ref="draft-dialog" />
+                    <DocumentImportDialog
+                        ref="import-dialog"
+                        :website-limit="websiteLimit"
+                        :website-length="websiteLength"
+                    />
                 </section>
                 <section
                     v-if="developerMode || developerEnrollment"

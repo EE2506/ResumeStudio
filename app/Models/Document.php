@@ -51,6 +51,10 @@ class Document extends Model
 
     public const int SKILL_TEXT_LIMIT = self::SKILL_LIMIT * (self::SKILL_LENGTH + 2);
 
+    public const int WEBSITE_LIMIT = 10;
+
+    public const int WEBSITE_LENGTH = 255;
+
     public const int CUSTOM_SECTION_LIMIT = 10;
 
     public const string DEFAULT_TEMPLATE = 'ats-section-lines';
@@ -82,9 +86,33 @@ class Document extends Model
         return $type === 'cv' ? ($variant === 'academic' ? 'academic-cv' : 'professional-cv') : self::DEFAULT_TEMPLATE;
     }
 
-    public const array EMPTY_BASICS = ['name' => '', 'email' => '', 'phone' => '', 'location' => '', 'website' => ''];
+    public const array EMPTY_BASICS = ['name' => '', 'email' => '', 'phone' => '', 'location' => '', 'websites' => []];
 
     public const array SHARE_CONTACT_FIELDS = ['email', 'phone', 'location', 'website'];
+
+    /**
+     * @param  array<string, mixed>  $basics
+     * @return array{name: string, email: string, phone: string, location: string, websites: list<string>}
+     */
+    public static function contactDetails(array $basics): array
+    {
+        // Old drafts, snapshots, and profiles have one scalar link.
+        $websites = $basics['websites'] ?? [$basics['website'] ?? ''];
+        $links = [];
+        foreach (is_array($websites) ? $websites : [] as $website) {
+            if (is_string($website) && trim($website) !== '') {
+                $links[] = trim($website);
+            }
+        }
+
+        return [
+            'name' => (string) ($basics['name'] ?? ''),
+            'email' => (string) ($basics['email'] ?? ''),
+            'phone' => (string) ($basics['phone'] ?? ''),
+            'location' => (string) ($basics['location'] ?? ''),
+            'websites' => array_values(array_unique($links)),
+        ];
+    }
 
     public function resolvedCvVariant(): ?string
     {
