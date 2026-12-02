@@ -3,6 +3,7 @@
 namespace App\Http\Requests\Settings;
 
 use App\Concerns\PasswordValidationRules;
+use App\Support\AccountDeletionLedger;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 
@@ -12,8 +13,7 @@ class ProfileDeleteRequest extends FormRequest
 
     public function authorize(): bool
     {
-        // Account deletion will be enabled with the revocation and retention workflow.
-        return false;
+        return $this->user()?->role === 'member' && AccountDeletionLedger::available();
     }
 
     /**

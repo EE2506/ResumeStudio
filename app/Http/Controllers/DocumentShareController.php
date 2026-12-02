@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Document;
+use App\Support\AccountDeletionLedger;
 use App\Support\ResumePdf;
 use App\Support\WorkspaceAvailability;
 use Illuminate\Http\Response;
@@ -51,8 +52,8 @@ class DocumentShareController extends Controller
             ->join('users', 'users.id', '=', 'documents.user_id')
             ->whereNull('users.suspended_at')
             ->whereNull('documents.deleted_at')
-            ->where('token_hash', hash('sha256', $token))->first(['snapshot', 'allow_pdf']);
-        abort_if($share === null, 404);
+            ->where('token_hash', hash('sha256', $token))->first(['snapshot', 'allow_pdf', 'documents.user_id']);
+        abort_if($share === null || AccountDeletionLedger::contains($share->user_id), 404);
 
         return ['snapshot' => $share->snapshot, 'allow_pdf' => (bool) $share->allow_pdf];
     }

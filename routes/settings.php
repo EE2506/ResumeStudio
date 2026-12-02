@@ -9,12 +9,18 @@ use Laravel\Fortify\Features;
 Route::middleware(['auth'])->group(function () {
     Route::redirect('settings', '/settings/profile');
 
-    Route::get('settings/profile', [ProfileController::class, 'edit'])->name('profile.edit');
+    Route::get('settings/profile', [ProfileController::class, 'edit'])
+        ->middleware('cache.headers:private;no_store')->name('profile.edit');
     Route::patch('settings/profile', [ProfileController::class, 'update'])->name('profile.update');
 });
 
 Route::middleware(['auth', 'verified'])->group(function () {
-    Route::delete('settings/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');
+    Route::delete('settings/profile', [ProfileController::class, 'destroy'])
+        ->middleware('throttle:6,1,account-privacy')->name('profile.destroy');
+    Route::post('settings/profile/export', [ProfileController::class, 'authorizeExport'])
+        ->middleware('throttle:6,1,account-privacy')->block(10, 10)->name('profile.export.authorize');
+    Route::get('settings/profile/export', [ProfileController::class, 'export'])
+        ->block(10, 10)->name('profile.export');
 
     Route::get('settings/security', [SecurityController::class, 'edit'])
         /* @chisel-password-confirmation */

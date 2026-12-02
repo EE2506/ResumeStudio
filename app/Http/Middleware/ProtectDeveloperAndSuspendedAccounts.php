@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Support\AccountDeletionLedger;
 use App\Support\DeveloperAccess;
 use Closure;
 use Illuminate\Http\Request;
@@ -14,6 +15,12 @@ class ProtectDeveloperAndSuspendedAccounts
     public function handle(Request $request, Closure $next): Response
     {
         $user = $request->user();
+        if ($user !== null && AccountDeletionLedger::contains($user->id)) {
+            Auth::guard('web')->logoutCurrentDevice();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+            abort(403, 'This account has been deleted.');
+        }
         if ($user?->suspended_at !== null) {
             Auth::guard('web')->logout();
             $request->session()->invalidate();

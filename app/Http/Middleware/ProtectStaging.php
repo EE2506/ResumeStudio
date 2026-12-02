@@ -10,6 +10,8 @@ class ProtectStaging
 {
     public function handle(Request $request, Closure $next): Response
     {
+        abort_if(app()->environment('recovery'), 503);
+
         if (! app()->environment('staging')) {
             return $next($request);
         }

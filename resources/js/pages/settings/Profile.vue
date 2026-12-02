@@ -1,13 +1,16 @@
 <script setup lang="ts">
+import type { FormComponentRef } from '@inertiajs/core';
 import { Form, Head, usePage } from '@inertiajs/vue3';
 /* @chisel-email-verification */
 import { Link } from '@inertiajs/vue3';
 /* @end-chisel-email-verification */
-import { computed } from 'vue';
+import { computed, useTemplateRef } from 'vue';
 import ProfileController from '@/actions/App/Http/Controllers/Settings/ProfileController';
+import DeleteUser from '@/components/DeleteUser.vue';
 import GoogleWord from '@/components/GoogleWord.vue';
 import Heading from '@/components/Heading.vue';
 import InputError from '@/components/InputError.vue';
+import PasswordInput from '@/components/PasswordInput.vue';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -30,11 +33,17 @@ defineOptions({
 
 const page = usePage();
 const user = computed(() => page.props.auth.user);
+const exportForm =
+    useTemplateRef<FormComponentRef<{ current_password: string }>>(
+        'exportForm',
+    );
 
 defineProps<{
     googleAvailable: boolean;
     googleConnected: boolean;
     googleStatus?: string;
+    canExportAccount: boolean;
+    canDeleteAccount: boolean;
 }>();
 </script>
 
@@ -129,4 +138,53 @@ defineProps<{
         </Form>
         <InputError role="alert" :message="page.props.errors.google" />
     </section>
+
+    <section
+        v-if="canExportAccount"
+        class="space-y-4"
+        aria-labelledby="account-export-title"
+    >
+        <div>
+            <h2 id="account-export-title" class="font-medium">
+                Download your data
+            </h2>
+            <p class="text-sm text-muted-foreground">
+                Download a JSON file with your profile, résumés, CVs, and saved
+                versions. The file contains personal information.
+            </p>
+        </div>
+        <Form
+            ref="exportForm"
+            v-bind="ProfileController.authorizeExport.form()"
+            @finish="() => exportForm?.reset('current_password')"
+            class="space-y-3"
+            v-slot="{ errors, processing }"
+        >
+            <div class="grid gap-2">
+                <Label for="export-password">Current password</Label>
+                <PasswordInput
+                    id="export-password"
+                    name="current_password"
+                    autocomplete="current-password"
+                    :aria-invalid="Boolean(errors.current_password)"
+                    :aria-describedby="
+                        errors.current_password
+                            ? 'export-password-error'
+                            : undefined
+                    "
+                    required
+                />
+                <InputError
+                    id="export-password-error"
+                    role="alert"
+                    :message="errors.current_password"
+                />
+            </div>
+            <Button type="submit" variant="outline" :disabled="processing"
+                >Download account data</Button
+            >
+        </Form>
+    </section>
+
+    <DeleteUser v-if="canDeleteAccount" />
 </template>
