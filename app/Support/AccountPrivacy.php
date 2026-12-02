@@ -37,6 +37,9 @@ class AccountPrivacy
             echo substr(self::json($header), 0, -1), ',"documents":[';
             $separator = '';
             foreach (Document::withTrashed()->where('user_id', $user->id)->lazyById(100) as $document) {
+                if (AccountDeletionLedger::documentDeleted($document->id)) {
+                    continue;
+                }
                 echo $separator;
                 self::streamDocument($document);
                 $separator = ',';
@@ -56,8 +59,12 @@ class AccountPrivacy
             'created_at', 'updated_at', 'archived_at', 'deleted_at', 'content',
         ]);
         $share = DB::table('document_shares')->where('document_id', $document->id)
-            ->first(['snapshot', 'revision', 'allow_pdf', 'contact_fields', 'published_at']);
+            ->first(['token_hash', 'snapshot', 'revision', 'allow_pdf', 'contact_fields', 'published_at']);
+        if ($share !== null && AccountDeletionLedger::shareRevoked($share->token_hash)) {
+            $share = null;
+        }
         if ($share !== null) {
+            unset($share->token_hash);
             $share->snapshot = Document::decryptRevision($share->snapshot);
             $share->contact_fields = json_decode($share->contact_fields, true, flags: JSON_THROW_ON_ERROR);
             $share->allow_pdf = (bool) $share->allow_pdf;

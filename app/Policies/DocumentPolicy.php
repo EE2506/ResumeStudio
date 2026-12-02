@@ -4,6 +4,7 @@ namespace App\Policies;
 
 use App\Models\Document;
 use App\Models\User;
+use App\Support\AccountDeletionLedger;
 use App\Support\DeveloperAccess;
 use App\Support\WorkspaceAvailability;
 use Illuminate\Auth\Access\Response;
@@ -21,7 +22,9 @@ class DocumentPolicy
 
     public function manage(User $user, Document $document): Response
     {
-        return $user->id === $document->user_id ? $this->create($user) : Response::denyAsNotFound();
+        return $user->id === $document->user_id && ! AccountDeletionLedger::documentDeleted($document->id)
+            ? $this->create($user)
+            : Response::denyAsNotFound();
     }
 
     public function view(User $user, Document $document): Response

@@ -5,8 +5,10 @@ namespace App\Http\Controllers;
 use App\Http\Requests\UpdateDocumentRequest;
 use App\Models\Document;
 use App\Models\User;
+use App\Support\AccountDeletionLedger;
 use App\Support\CvSections;
 use App\Support\DocumentHealth;
+use App\Support\DocumentPrivacy;
 use App\Support\ProfessionalProfile;
 use App\Support\ResumePdf;
 use Illuminate\Encryption\Encrypter;
@@ -148,7 +150,7 @@ class DocumentController extends Controller
                 $message = 'Draft archived.';
             } elseif ($action === 'trash') {
                 $current->deleted_at = now();
-                DB::table('document_shares')->where('document_id', $current->id)->delete();
+                DocumentPrivacy::revokeShare($current->id);
                 $event = 'trashed';
                 $message = 'Draft moved to Trash.';
             } else {
@@ -205,6 +207,9 @@ class DocumentController extends Controller
         Inertia::encryptHistory();
         $content = $document->content ?? [];
         $share = DB::table('document_shares')->where('document_id', $document->id)->first();
+        if ($share !== null && AccountDeletionLedger::shareRevoked($share->token_hash)) {
+            $share = null;
+        }
         $variant = $document->resolvedCvVariant();
         $cv = $variant === null ? null : CvSections::draft($content['cv'] ?? []);
         if ($cv !== null) {
@@ -407,6 +412,9 @@ class DocumentController extends Controller
             }
 
             $existing = DB::table('document_shares')->where('document_id', $current->id)->first();
+            if ($existing !== null && AccountDeletionLedger::shareRevoked($existing->token_hash)) {
+                $existing = null;
+            }
             $token = $existing ? Crypt::decryptString($existing->encrypted_token) : bin2hex(random_bytes(24));
             DB::table('document_shares')->updateOrInsert(['document_id' => $current->id], [
                 'token_hash' => hash('sha256', $token),
@@ -429,7 +437,7 @@ class DocumentController extends Controller
         DB::transaction(function () use ($document): void {
             $current = Document::query()->whereKey($document->id)->lockForUpdate()->firstOrFail();
             Gate::authorize('update', $current);
-            if (DB::table('document_shares')->where('document_id', $current->id)->delete() > 0) {
+            if (DocumentPrivacy::revokeShare($current->id)) {
                 $this->recordEvent($current, 'document.unpublished');
             }
         }, attempts: 3);

@@ -47,13 +47,16 @@ class DocumentShareController extends Controller
     private function findShare(string $token): array
     {
         abort_unless(WorkspaceAvailability::enabled(), 404);
+        $hash = hash('sha256', $token);
+        abort_if(AccountDeletionLedger::shareRevoked($hash), 404);
         $share = DB::table('document_shares')
             ->join('documents', 'documents.id', '=', 'document_shares.document_id')
             ->join('users', 'users.id', '=', 'documents.user_id')
             ->whereNull('users.suspended_at')
             ->whereNull('documents.deleted_at')
-            ->where('token_hash', hash('sha256', $token))->first(['snapshot', 'allow_pdf', 'documents.user_id']);
-        abort_if($share === null || AccountDeletionLedger::contains($share->user_id), 404);
+            ->where('token_hash', $hash)->first(['snapshot', 'allow_pdf', 'document_id', 'documents.user_id']);
+        abort_if($share === null || AccountDeletionLedger::contains($share->user_id)
+            || AccountDeletionLedger::documentDeleted($share->document_id), 404);
 
         return ['snapshot' => $share->snapshot, 'allow_pdf' => (bool) $share->allow_pdf];
     }

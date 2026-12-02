@@ -4,15 +4,18 @@ namespace App\Console\Commands;
 
 use App\Support\AccountDeletionLedger;
 use App\Support\AccountPrivacy;
+use App\Support\DocumentPrivacy;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
 class ReconcileAccountDeletions extends Command
 {
-    protected $signature = 'resume-studio:reconcile-account-deletions {--database= : Exact name of the isolated restore database} {--apply : Apply recorded deletions}';
+    protected $signature = 'resume-studio:reconcile-recovery {--database= : Exact name of the isolated restore database} {--apply : Apply recovery records and revoke sessions}';
 
-    protected $description = 'Replay account deletions against an isolated recovery database';
+    protected $aliases = ['resume-studio:reconcile-account-deletions'];
+
+    protected $description = 'Apply the recovery ledger and revoke sessions in an isolated restore database';
 
     public function handle(): int
     {
@@ -24,7 +27,7 @@ class ReconcileAccountDeletions extends Command
         }
 
         try {
-            $ids = AccountDeletionLedger::ids();
+            $entries = AccountDeletionLedger::entries();
         } catch (RuntimeException $exception) {
             $this->error($exception->getMessage());
 
@@ -32,10 +35,28 @@ class ReconcileAccountDeletions extends Command
         }
 
         $purged = 0;
-        foreach ($ids as $id) {
+        foreach ($entries['deleted'] as $id) {
             $purged += (int) AccountPrivacy::reconcile($id);
         }
+        $documents = 0;
+        foreach ($entries['document-deleted'] as $id) {
+            $documents += (int) DocumentPrivacy::reconcile($id);
+        }
+        [$shares, $sessions, $remembered] = DB::transaction(function () use ($entries): array {
+            $shares = 0;
+            foreach (array_chunk($entries['share-revoked'], 500) as $hashes) {
+                $shares += DB::table('document_shares')->whereIn('token_hash', $hashes)->delete();
+            }
+
+            return [
+                $shares,
+                DB::table('sessions')->delete(),
+                DB::table('users')->whereNotNull('remember_token')->update(['remember_token' => null]),
+            ];
+        }, attempts: 3);
         $this->info("Replayed the ledger. Removed {$purged} restored account(s).");
+        $this->info("Removed {$documents} restored document(s) and {$shares} revoked share(s).");
+        $this->info("Invalidated {$sessions} restored session(s) and {$remembered} remember token(s).");
 
         return self::SUCCESS;
     }

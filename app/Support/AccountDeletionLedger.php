@@ -23,42 +23,62 @@ class AccountDeletionLedger
 
     public static function contains(string $id): bool
     {
-        if (! self::enabled()) {
-            return false;
-        }
-
-        $directory = self::requireDirectory();
-
-        return Str::isUuid($id) && is_file($directory.DIRECTORY_SEPARATOR.$id.'.deleted');
+        return self::has($id, 'deleted');
     }
 
     public static function record(string $id): void
     {
-        if (! Str::isUuid($id)) {
-            throw new RuntimeException('Invalid account deletion identifier.');
-        }
+        self::write($id, 'deleted');
+    }
 
-        $path = self::requireDirectory().DIRECTORY_SEPARATOR.$id.'.deleted';
+    public static function documentDeleted(string $id): bool
+    {
+        return self::has($id, 'document-deleted');
+    }
+
+    public static function recordDocument(string $id): void
+    {
+        self::write($id, 'document-deleted');
+    }
+
+    public static function shareRevoked(string $hash): bool
+    {
+        return self::has($hash, 'share-revoked');
+    }
+
+    public static function recordShare(string $hash): void
+    {
+        self::write($hash, 'share-revoked');
+    }
+
+    private static function has(string $id, string $kind): bool
+    {
+        return self::enabled() && is_file(self::path($id, $kind));
+    }
+
+    private static function write(string $id, string $kind): void
+    {
+        $path = self::path($id, $kind);
         $handle = @fopen($path, 'x');
         if ($handle === false) {
             if (is_file($path)) {
                 return;
             }
-            throw new RuntimeException('Could not record account deletion.');
+            throw new RuntimeException('Could not save the recovery record.');
         }
 
-        // The UUID filename is the tombstone. Write it before the database transaction commits.
+        // Write the recovery record before the database transaction commits.
         try {
             if (! fflush($handle) || ! fsync($handle)) {
-                throw new RuntimeException('Could not sync the account deletion record.');
+                throw new RuntimeException('Could not sync the recovery record.');
             }
         } finally {
             fclose($handle);
         }
     }
 
-    /** @return list<string> */
-    public static function ids(): array
+    /** @return array{deleted: list<string>, document-deleted: list<string>, share-revoked: list<string>} */
+    public static function entries(): array
     {
         $directory = self::requireDirectory();
         $files = scandir($directory);
@@ -66,20 +86,34 @@ class AccountDeletionLedger
             throw new RuntimeException('Could not read the account deletion ledger.');
         }
 
-        $ids = [];
+        $entries = ['deleted' => [], 'document-deleted' => [], 'share-revoked' => []];
         foreach ($files as $filename) {
             if (in_array($filename, ['.', '..', self::MARKER], true)) {
                 continue;
             }
-            $id = Str::beforeLast($filename, '.deleted');
-            if (! str_ends_with($filename, '.deleted') || ! Str::isUuid($id)
+            [$id, $kind] = array_pad(explode('.', $filename, 2), 2, '');
+            if (! isset($entries[$kind]) || ! self::valid($id, $kind)
                 || ! is_file($directory.DIRECTORY_SEPARATOR.$filename)) {
-                throw new RuntimeException('Unexpected file in the account deletion ledger.');
+                throw new RuntimeException('Unexpected file in the recovery ledger.');
             }
-            $ids[] = $id;
+            $entries[$kind][] = $id;
         }
 
-        return $ids;
+        return $entries;
+    }
+
+    private static function valid(string $id, string $kind): bool
+    {
+        return $kind === 'share-revoked' ? preg_match('/\A[a-f0-9]{64}\z/', $id) === 1 : Str::isUuid($id);
+    }
+
+    private static function path(string $id, string $kind): string
+    {
+        if (! self::valid($id, $kind)) {
+            throw new RuntimeException('Invalid recovery record identifier.');
+        }
+
+        return self::requireDirectory().DIRECTORY_SEPARATOR.$id.'.'.$kind;
     }
 
     private static function requireDirectory(): string
