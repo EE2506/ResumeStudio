@@ -6,6 +6,7 @@ use App\Models\Document;
 use App\Models\User;
 use App\Support\AccountDeletionLedger;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -95,7 +96,7 @@ class RecoveryRetentionTest extends TestCase
         $this->get(route('shares.show', $newToken))->assertOk();
     }
 
-    public function test_retention_report_counts_eligible_rows_without_deleting_them(): void
+    public function test_retention_report_and_cleanup_use_the_same_cutoffs(): void
     {
         $this->freezeTime();
         config(['session.lifetime' => 120]);
@@ -139,6 +140,63 @@ class RecoveryRetentionTest extends TestCase
         $this->assertDatabaseCount('email_verification_codes', 2);
         $this->assertDatabaseCount('sessions', 2);
         $this->assertDatabaseCount('audit_logs', 5);
+
+        $this->artisan('resume-studio:retention-cleanup')->assertFailed();
+        config(['resume-studio.retention_cleanup_enabled' => true]);
+        $this->artisan('resume-studio:retention-cleanup')->assertFailed();
+        $this->assertDatabaseCount('documents', 2);
+        $this->initializeLedger();
+        $this->app->instance('env', 'production');
+        $this->artisan('resume-studio:retention-cleanup')->assertFailed();
+        $this->app->instance('env', 'testing');
+
+        $this->artisan('resume-studio:retention-cleanup')
+            ->expectsTable(['Category', 'Removed'], [
+                ['Drafts in Trash', 1], ['Email verification codes', 1],
+                ['Database sessions', 1], ['PDF export events', 1], ['Security events', 1],
+            ])->assertSuccessful();
+        $this->assertDatabaseMissing('documents', ['id' => $expired->id]);
+        $this->assertTrue(AccountDeletionLedger::documentDeleted($expired->id));
+        $this->assertDatabaseHas('documents', ['id' => $recent->id]);
+        $this->assertDatabaseMissing('email_verification_codes', ['user_id' => $expiredOwner->id]);
+        $this->assertDatabaseHas('email_verification_codes', ['user_id' => $recentOwner->id]);
+        $this->assertDatabaseMissing('sessions', ['id' => 'retention-0']);
+        $this->assertDatabaseHas('sessions', ['id' => 'retention-1']);
+        $this->assertDatabaseMissing('audit_logs', ['event' => 'document.pdf_generated']);
+        $this->assertDatabaseMissing('audit_logs', ['event' => 'security.session_revoked']);
+        $this->assertDatabaseHas('audit_logs', ['event' => 'account.deleted']);
+        $this->artisan('resume-studio:retention-cleanup')
+            ->expectsTable(['Category', 'Removed'], [
+                ['Drafts in Trash', 0], ['Email verification codes', 0],
+                ['Database sessions', 0], ['PDF export events', 0], ['Security events', 0],
+            ])->assertSuccessful();
+    }
+
+    public function test_retention_cleanup_skips_overlapping_runs_and_limits_each_batch(): void
+    {
+        $this->initializeLedger();
+        config(['resume-studio.retention_cleanup_enabled' => true]);
+        $sessions = [];
+        for ($index = 0; $index < 101; $index++) {
+            $sessions[] = [
+                'id' => "old-{$index}", 'payload' => '', 'last_activity' => now()->subDays(8)->timestamp,
+            ];
+        }
+        DB::table('sessions')->insert($sessions);
+        $lock = Cache::lock('resume-studio:retention-cleanup', 3600);
+        $this->assertTrue($lock->get());
+        try {
+            $this->artisan('resume-studio:retention-cleanup')
+                ->expectsOutput('Retention cleanup is already running.')->assertSuccessful();
+            $this->assertDatabaseCount('sessions', 101);
+        } finally {
+            $lock->release();
+        }
+
+        $this->artisan('resume-studio:retention-cleanup')->assertSuccessful();
+        $this->assertDatabaseCount('sessions', 1);
+        $this->artisan('resume-studio:retention-cleanup')->assertSuccessful();
+        $this->assertDatabaseCount('sessions', 0);
     }
 
     private function initializeLedger(): void

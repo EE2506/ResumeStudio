@@ -4,7 +4,6 @@ namespace App\Support;
 
 use App\Models\Document;
 use Illuminate\Support\Facades\DB;
-use RuntimeException;
 
 class DocumentPrivacy
 {
@@ -23,17 +22,19 @@ class DocumentPrivacy
         return $share->delete() > 0;
     }
 
-    public static function purge(string $id): void
+    public static function purge(string $id): bool
     {
-        DB::transaction(function () use ($id): void {
+        return DB::transaction(function () use ($id): bool {
             $document = Document::withTrashed()->lockForUpdate()->find($id);
             if ($document === null || $document->deleted_at === null
                 || $document->deleted_at->addDays(Document::RECOVERY_DAYS)->isFuture()) {
-                throw new RuntimeException('Only expired drafts in Trash can be permanently removed.');
+                return false;
             }
 
             AccountDeletionLedger::recordDocument($document->id);
             self::remove($document);
+
+            return true;
         }, attempts: 3);
     }
 

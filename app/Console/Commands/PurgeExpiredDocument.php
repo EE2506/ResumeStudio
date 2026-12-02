@@ -26,9 +26,14 @@ class PurgeExpiredDocument extends Command
         }
 
         try {
-            DocumentPrivacy::purge($id);
+            $removed = DocumentPrivacy::purge($id);
         } catch (RuntimeException $exception) {
             $this->error($exception->getMessage());
+
+            return self::FAILURE;
+        }
+        if (! $removed) {
+            $this->error('Only expired drafts in Trash can be permanently removed.');
 
             return self::FAILURE;
         }
